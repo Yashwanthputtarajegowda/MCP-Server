@@ -2,13 +2,68 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 const WA_BASE = "https://graph.facebook.com/v21.0";
+let cachedWabaId = null;
 
 function getWaEnv() {
   const token = process.env.WHATSAPP_TOKEN;
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const wabaId = process.env.WHATSAPP_WABA_ID;
+  const wabaId = process.env.WHATSAPP_WABA_ID || cachedWabaId;
   if (!token || !phoneId) throw new Error("Missing WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID.");
   return { token, phoneId, wabaId };
+}
+
+async function resolveWabaId() {
+  const { token, phoneId, wabaId } = getWaEnv();
+  if (wabaId) return wabaId;
+
+  // 1. Try token debug granular scopes first
+  try {
+    const debugRes = await fetch(`${WA_BASE}/debug_token?input_token=${token}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const debugData = await debugRes.json();
+    const scopes = debugData?.data?.granular_scopes || [];
+    for (const s of scopes) {
+      if (
+        (s.scope === "whatsapp_business_management" || s.scope === "whatsapp_business_messaging") &&
+        Array.isArray(s.target_ids) &&
+        s.target_ids.length > 0
+      ) {
+        cachedWabaId = s.target_ids[0];
+        return cachedWabaId;
+      }
+    }
+  } catch (_) {}
+
+  // 2. Fallback: scan user businesses & WABAs matching phoneNumberId
+  try {
+    const bizRes = await fetch(
+      `${WA_BASE}/me/businesses?fields=id,owned_whatsapp_business_accounts{id,phone_numbers{id}},client_whatsapp_business_accounts{id,phone_numbers{id}}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const bizData = await bizRes.json();
+    for (const biz of bizData?.data || []) {
+      const wabas = [
+        ...(biz.owned_whatsapp_business_accounts?.data || []),
+        ...(biz.client_whatsapp_business_accounts?.data || []),
+      ];
+      for (const w of wabas) {
+        const phones = w.phone_numbers?.data || [];
+        if (phones.some((p) => p.id === phoneId)) {
+          cachedWabaId = w.id;
+          return cachedWabaId;
+        }
+      }
+      if (wabas.length > 0 && !cachedWabaId) {
+        cachedWabaId = wabas[0].id;
+      }
+    }
+  } catch (_) {}
+
+  if (!cachedWabaId) {
+    throw new Error("Could not auto-detect WABA ID. Set WHATSAPP_WABA_ID in environment variables.");
+  }
+  return cachedWabaId;
 }
 
 async function waSend(body) {
@@ -24,13 +79,16 @@ async function waSend(body) {
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
 export function createWhatsappServer() {
-  const server = new McpServer({ name: "whatsapp-mcp", version: "3.0.0" });
+  const server = new McpServer({ name: "whatsapp-mcp", version: "3.1.0" });
 
   // --- Account & Business Profile Management ---
-  server.tool("get_whatsapp_account_status", "Verify WhatsApp Business phone number status, display name, and quality rating", {}, async () => {
+  server.tool("get_whatsapp_account_status", "Verify WhatsApp Business phone number status, display name, WABA ID, and quality rating", {}, async () => {
     const { token, phoneId } = getWaEnv();
     const res = await fetch(`${WA_BASE}/${phoneId}?fields=id,display_phone_number,verified_name,quality_rating,status&access_token=${token}`);
-    return ok(await res.json());
+    const phoneInfo = await res.json();
+    let wabaId = null;
+    try { wabaId = await resolveWabaId(); } catch (_) {}
+    return ok({ status: "connected", waba_id: wabaId || "auto-pending", ...phoneInfo });
   });
 
   server.tool("get_business_profile", "Fetch WhatsApp Business profile details (about, address, description, email, websites)", {}, async () => {
@@ -221,11 +279,11 @@ export function createWhatsappServer() {
     return ok(await waSend({ to, type: "template", template }));
   });
 
-  server.tool("list_message_templates", "List WhatsApp Business message templates and their approval status", {
+  server.tool("list_message_templates", "Auto-detect WABA ID and list WhatsApp Business message templates and approval status", {
     limit: z.number().default(20),
   }, async ({ limit }) => {
-    const { token, wabaId } = getWaEnv();
-    if (!wabaId) return ok({ error: "Set WHATSAPP_WABA_ID in environment variables." });
+    const { token } = getWaEnv();
+    const wabaId = await resolveWabaId();
     const res = await fetch(`${WA_BASE}/${wabaId}/message_templates?limit=${limit}&access_token=${token}`);
     return ok(await res.json());
   });
@@ -237,8 +295,8 @@ export function createWhatsappServer() {
     body_text: z.string().describe("Template body text (use {{1}}, {{2}} for variables)"),
     footer_text: z.string().optional(),
   }, async ({ name, category, language, body_text, footer_text }) => {
-    const { token, wabaId } = getWaEnv();
-    if (!wabaId) return ok({ error: "Set WHATSAPP_WABA_ID in environment variables." });
+    const { token } = getWaEnv();
+    const wabaId = await resolveWabaId();
     const components = [{ type: "BODY", text: body_text }];
     if (footer_text) components.push({ type: "FOOTER", text: footer_text });
 
@@ -253,8 +311,8 @@ export function createWhatsappServer() {
   server.tool("delete_message_template", "Delete a WhatsApp Business message template by name", {
     name: z.string(),
   }, async ({ name }) => {
-    const { token, wabaId } = getWaEnv();
-    if (!wabaId) return ok({ error: "Set WHATSAPP_WABA_ID in environment variables." });
+    const { token } = getWaEnv();
+    const wabaId = await resolveWabaId();
     const res = await fetch(`${WA_BASE}/${wabaId}/message_templates?name=${encodeURIComponent(name)}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
