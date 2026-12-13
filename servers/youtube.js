@@ -48,39 +48,101 @@ async function ytFetch(path, options = {}, useOAuth = true, baseUrl = YT_BASE) {
   }
 }
 
+function extractVideoId(input) {
+  const trimmed = input.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const patterns = [
+    /[?&]v=([A-Za-z0-9_-]{11})/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/embed\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/live\/([A-Za-z0-9_-]{11})/,
+  ];
+  for (const rx of patterns) {
+    const m = trimmed.match(rx);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+async function resolveChannelId(input) {
+  const trimmed = input.trim().replace(/\/+$/, "");
+  if (/^UC[A-Za-z0-9_-]{22}$/.test(trimmed)) return trimmed;
+
+  const channelMatch = trimmed.match(/youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})/);
+  if (channelMatch) return channelMatch[1];
+
+  let handle = null;
+  if (trimmed.startsWith("@")) {
+    handle = trimmed;
+  } else {
+    const handleMatch = trimmed.match(/youtube\.com\/(@[^/?#]+)/);
+    if (handleMatch) handle = handleMatch[1];
+  }
+
+  if (handle) {
+    const cleanHandle = handle.startsWith("@") ? handle.slice(1) : handle;
+    const data = await ytFetch(`/channels?part=id,snippet&forHandle=${encodeURIComponent(cleanHandle)}`);
+    if (data?.items?.[0]?.id) return data.items[0].id;
+  }
+
+  const customMatch = trimmed.match(/youtube\.com\/(?:c|user)\/([^/?#]+)/);
+  const queryTerm = customMatch ? customMatch[1] : trimmed;
+  const searchData = await ytFetch(`/search?part=snippet&type=channel&maxResults=1&q=${encodeURIComponent(queryTerm)}`);
+  const foundId = searchData?.items?.[0]?.snippet?.channelId || searchData?.items?.[0]?.id?.channelId;
+  if (!foundId) {
+    throw new Error(`Could not resolve YouTube Channel ID from: ${input}`);
+  }
+  return foundId;
+}
+
 const ok = (data) => ({
   content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
 });
 
 export function createYoutubeServer() {
-  const server = new McpServer({ name: "youtube-mcp", version: "4.0.0" });
+  const server = new McpServer({ name: "youtube-mcp", version: "5.0.0" });
 
-  // --- Channel Management & Branding ---
+  // --- Channel Management, URL Resolver & Branding ---
   server.tool("get_my_channel", "Fetch authenticated YouTube channel details, branding, and stats", {}, async () =>
     ok(await ytFetch("/channels?part=snippet,statistics,brandingSettings,contentDetails,status&mine=true"))
   );
 
-  server.tool("update_channel_info", "Update channel title, description, keywords, default language, or country", {
+  server.tool("get_channel_by_url_or_handle", "Resolve any YouTube channel link (@handle, /channel/, /c/) or ID to full channel details and stats", {
+    channel_input: z.string().describe("Channel URL (e.g. https://youtube.com/@gowdruvlogs), @handle, or UC... ID"),
+  }, async ({ channel_input }) => {
+    const channelId = await resolveChannelId(channel_input);
+    return ok(await ytFetch(`/channels?part=snippet,statistics,brandingSettings,contentDetails&id=${channelId}`));
+  });
+
+  server.tool("update_channel_info", "Update channel title, description, keywords, default language, country, or featured trailer video", {
     channel_id: z.string(),
     title: z.string().optional(),
     description: z.string().optional(),
     keywords: z.string().optional(),
     default_language: z.string().optional(),
     country: z.string().optional(),
-  }, async ({ channel_id, title, description, keywords, default_language, country }) => ok(await ytFetch("/channels?part=snippet,brandingSettings", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: channel_id,
-      snippet: {
-        ...(title ? { title } : {}),
-        ...(description ? { description } : {}),
-        ...(default_language ? { defaultLanguage: default_language } : {}),
-        ...(country ? { country } : {}),
-      },
-      brandingSettings: { channel: { ...(keywords ? { keywords } : {}) } },
-    }),
-  })));
+    unsubscribed_trailer_video_id: z.string().optional().describe("Video ID to feature as channel trailer for non-subscribers"),
+  }, async ({ channel_id, title, description, keywords, default_language, country, unsubscribed_trailer_video_id }) => {
+    const channelSettings = {
+      ...(keywords ? { keywords } : {}),
+      ...(unsubscribed_trailer_video_id ? { unsubscribedTrailer: unsubscribed_trailer_video_id } : {}),
+    };
+    return ok(await ytFetch("/channels?part=snippet,brandingSettings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: channel_id,
+        snippet: {
+          ...(title ? { title } : {}),
+          ...(description ? { description } : {}),
+          ...(default_language ? { defaultLanguage: default_language } : {}),
+          ...(country ? { country } : {}),
+        },
+        ...(Object.keys(channelSettings).length ? { brandingSettings: { channel: channelSettings } } : {}),
+      }),
+    }));
+  });
 
   server.tool("upload_channel_banner", "Upload a banner image from public URL and set it as the YouTube channel banner", {
     channel_id: z.string(),
@@ -112,9 +174,9 @@ export function createYoutubeServer() {
     return ok({ banner_url: upData.url, channel: setRes });
   });
 
-  server.tool("set_channel_watermark", "Upload and set a branding watermark overlay on all channel videos", {
+  server.tool("set_channel_watermark", "Upload and set a branding watermark icon overlay on all channel videos", {
     channel_id: z.string(),
-    image_url: z.string().url().describe("Public HTTPS URL of PNG/GIF watermark image"),
+    image_url: z.string().url().describe("Public HTTPS URL of PNG/GIF watermark icon image"),
     timing_type: z.enum(["offsetFromStart", "offsetFromEnd"]).default("offsetFromEnd"),
     offset_ms: z.number().default(15000),
     duration_ms: z.number().default(15000),
@@ -171,9 +233,12 @@ export function createYoutubeServer() {
     max_results: z.number().min(1).max(50).default(10),
   }, async ({ max_results }) => ok(await ytFetch(`/search?part=snippet&forMine=true&type=video&order=viewCount&maxResults=${max_results}`)));
 
-  server.tool("get_video_details", "Fetch statistics, duration, tags, scheduling, and privacy status for a video", {
-    video_id: z.string(),
-  }, async ({ video_id }) => ok(await ytFetch(`/videos?part=snippet,statistics,contentDetails,status&id=${video_id}`)));
+  server.tool("get_video_details", "Fetch statistics, duration, tags, scheduling, and privacy status for a video URL or ID", {
+    video_id_or_url: z.string().describe("YouTube Video ID or full URL (watch, shorts, youtu.be)"),
+  }, async ({ video_id_or_url }) => {
+    const vid = extractVideoId(video_id_or_url) || video_id_or_url;
+    return ok(await ytFetch(`/videos?part=snippet,statistics,contentDetails,status&id=${vid}`));
+  });
 
   server.tool("upload_video_from_url", "Upload an MP4 video from public HTTPS URL with optional scheduled publishAt time", {
     video_url: z.string().url(),
@@ -271,14 +336,20 @@ export function createYoutubeServer() {
   }, async ({ video_id }) => ok(await ytFetch(`/videos?id=${video_id}`, { method: "DELETE" })));
 
   // --- Video Ratings & Full Captions CRUD ---
-  server.tool("rate_video", "Like, dislike, or remove rating on a YouTube video", {
-    video_id: z.string(),
+  server.tool("rate_video", "Like, dislike, or remove rating on a YouTube video (accepts ID or URL)", {
+    video_id_or_url: z.string(),
     rating: z.enum(["like", "dislike", "none"]),
-  }, async ({ video_id, rating }) => ok(await ytFetch(`/videos/rate?id=${video_id}&rating=${rating}`, { method: "POST" })));
+  }, async ({ video_id_or_url, rating }) => {
+    const vid = extractVideoId(video_id_or_url) || video_id_or_url;
+    return ok(await ytFetch(`/videos/rate?id=${vid}&rating=${rating}`, { method: "POST" }));
+  });
 
   server.tool("get_video_rating", "Check whether the authenticated user liked or disliked a video", {
-    video_id: z.string(),
-  }, async ({ video_id }) => ok(await ytFetch(`/videos/getRating?id=${video_id}`)));
+    video_id_or_url: z.string(),
+  }, async ({ video_id_or_url }) => {
+    const vid = extractVideoId(video_id_or_url) || video_id_or_url;
+    return ok(await ytFetch(`/videos/getRating?id=${vid}`));
+  });
 
   server.tool("list_captions", "List subtitle and caption tracks available on a YouTube video", {
     video_id: z.string(),
@@ -489,7 +560,7 @@ export function createYoutubeServer() {
     playlist_item_id: z.string(),
   }, async ({ playlist_item_id }) => ok(await ytFetch(`/playlistItems?id=${playlist_item_id}`, { method: "DELETE" })));
 
-  // --- Search, Subscriptions, Subscribers & Analytics ---
+  // --- Search, Smart Subscriptions (by Link/Handle/ID), Subscribers & Analytics ---
   server.tool("search_youtube", "Search YouTube for videos, channels, or playlists", {
     query: z.string(),
     type: z.enum(["video", "channel", "playlist"]).default("video"),
@@ -504,17 +575,33 @@ export function createYoutubeServer() {
     max_results: z.number().min(1).max(50).default(25),
   }, async ({ max_results }) => ok(await ytFetch(`/subscriptions?part=snippet,subscriberSnippet&mySubscribers=true&maxResults=${max_results}`)));
 
-  server.tool("subscribe_channel", "Subscribe to a YouTube channel by Channel ID", {
-    channel_id: z.string(),
-  }, async ({ channel_id }) => ok(await ytFetch("/subscriptions?part=snippet", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ snippet: { resourceId: { kind: "youtube#channel", channelId: channel_id } } }),
-  })));
+  server.tool("subscribe_channel", "Subscribe to any YouTube channel by pasting its URL, @handle, or Channel ID", {
+    channel_url_or_id: z.string().describe("Channel URL (https://youtube.com/@name), @handle, or UC... Channel ID"),
+  }, async ({ channel_url_or_id }) => {
+    const channelId = await resolveChannelId(channel_url_or_id);
+    const res = await ytFetch("/subscriptions?part=snippet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ snippet: { resourceId: { kind: "youtube#channel", channelId } } }),
+    });
+    return ok({ resolved_channel_id: channelId, subscription: res });
+  });
 
-  server.tool("unsubscribe_channel", "Unsubscribe from a YouTube channel using subscription_id from list_subscriptions", {
-    subscription_id: z.string(),
-  }, async ({ subscription_id }) => ok(await ytFetch(`/subscriptions?id=${subscription_id}`, { method: "DELETE" })));
+  server.tool("unsubscribe_channel", "Unsubscribe from a YouTube channel using its URL, @handle, Channel ID, or subscription_id", {
+    channel_url_or_subscription_id: z.string().describe("Channel URL, @handle, UC... Channel ID, or subscription_id"),
+  }, async ({ channel_url_or_subscription_id }) => {
+    const trimmed = channel_url_or_subscription_id.trim();
+    let subId = trimmed;
+    if (trimmed.includes("youtube.com") || trimmed.startsWith("@") || /^UC[A-Za-z0-9_-]{22}$/.test(trimmed)) {
+      const channelId = await resolveChannelId(trimmed);
+      const check = await ytFetch(`/subscriptions?part=id&mine=true&forChannelId=${channelId}`);
+      subId = check?.items?.[0]?.id;
+      if (!subId) {
+        return ok({ error: "You are not currently subscribed to this channel", resolved_channel_id: channelId });
+      }
+    }
+    return ok(await ytFetch(`/subscriptions?id=${subId}`, { method: "DELETE" }));
+  });
 
   server.tool("get_channel_analytics", "Fetch channel views, watch time, and subscriber gains between two dates (YYYY-MM-DD)", {
     start_date: z.string().describe("Start date in YYYY-MM-DD format"),
@@ -522,6 +609,17 @@ export function createYoutubeServer() {
     metrics: z.string().default("views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost"),
   }, async ({ start_date, end_date, metrics }) => {
     const query = `/reports?ids=channel==MINE&startDate=${start_date}&endDate=${end_date}&metrics=${encodeURIComponent(metrics)}`;
+    return ok(await ytFetch(query, {}, true, YT_ANALYTICS_BASE));
+  });
+
+  server.tool("get_video_analytics", "Fetch views, watch time, likes, shares, and subscriber gain for a specific video ID or URL", {
+    video_id_or_url: z.string(),
+    start_date: z.string().describe("Start date in YYYY-MM-DD format"),
+    end_date: z.string().describe("End date in YYYY-MM-DD format"),
+    metrics: z.string().default("views,estimatedMinutesWatched,averageViewDuration,likes,comments,shares,subscribersGained"),
+  }, async ({ video_id_or_url, start_date, end_date, metrics }) => {
+    const vid = extractVideoId(video_id_or_url) || video_id_or_url;
+    const query = `/reports?ids=channel==MINE&filters=video==${vid}&startDate=${start_date}&endDate=${end_date}&metrics=${encodeURIComponent(metrics)}`;
     return ok(await ytFetch(query, {}, true, YT_ANALYTICS_BASE));
   });
 
