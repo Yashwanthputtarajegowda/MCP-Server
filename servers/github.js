@@ -40,8 +40,9 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "2.0.0" });
+  const server = new McpServer({ name: "github-mcp", version: "3.0.0" });
 
+  // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
     per_page: z.number().min(1).max(100).default(30),
   }, async ({ per_page }) => {
@@ -56,6 +57,17 @@ export function createGithubServer() {
       url: r.html_url,
     })));
   });
+
+  server.tool("create_repo", "Create a new GitHub repository", {
+    name: z.string(),
+    description: z.string().optional(),
+    private_repo: z.boolean().default(false),
+    auto_init: z.boolean().default(true),
+  }, async ({ name, description, private_repo, auto_init }) => ok(await ghFetch("/user/repos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, description, private: private_repo, auto_init }),
+  })));
 
   server.tool("list_branches", "List all branches in a repository", {
     owner: z.string(),
@@ -91,6 +103,7 @@ export function createGithubServer() {
     head: z.string(),
   }, async ({ owner, repo, base, head }) => ok(await ghFetch(`/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`)));
 
+  // --- Files, Code Search & Commits ---
   server.tool("list_files", "List files and folders inside a repository path", {
     owner: z.string(),
     repo: z.string(),
@@ -170,6 +183,7 @@ export function createGithubServer() {
     return ok(data.map((c) => ({ sha: c.sha, message: c.commit?.message, author: c.commit?.author?.name, date: c.commit?.author?.date })));
   });
 
+  // --- Pull Requests & Issues ---
   server.tool("list_pull_requests", "List pull requests in a repository", {
     owner: z.string(),
     repo: z.string(),
@@ -206,6 +220,12 @@ export function createGithubServer() {
     state: z.enum(["open", "closed", "all"]).default("open"),
   }, async ({ owner, repo, state }) => ok(await ghFetch(`/repos/${owner}/${repo}/issues?state=${state}`)));
 
+  server.tool("get_issue_comments", "List all comments on a specific issue or pull request", {
+    owner: z.string(),
+    repo: z.string(),
+    issue_number: z.number(),
+  }, async ({ owner, repo, issue_number }) => ok(await ghFetch(`/repos/${owner}/${repo}/issues/${issue_number}/comments`)));
+
   server.tool("create_issue", "Create a new issue in a repository", {
     owner: z.string(),
     repo: z.string(),
@@ -240,6 +260,12 @@ export function createGithubServer() {
     }
     return ok({ issue_number, commented: Boolean(comment), closed: close });
   });
+
+  // --- GitHub Actions, Secrets & Releases ---
+  server.tool("list_repo_secrets", "List configured GitHub Actions secret names in a repository", {
+    owner: z.string(),
+    repo: z.string(),
+  }, async ({ owner, repo }) => ok(await ghFetch(`/repos/${owner}/${repo}/actions/secrets`)));
 
   server.tool("list_workflows", "List GitHub Actions workflows in a repository", {
     owner: z.string(),
