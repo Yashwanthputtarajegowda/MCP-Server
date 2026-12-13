@@ -53,34 +53,116 @@ const ok = (data) => ({
 });
 
 export function createYoutubeServer() {
-  const server = new McpServer({ name: "youtube-mcp", version: "3.0.0" });
+  const server = new McpServer({ name: "youtube-mcp", version: "4.0.0" });
 
-  // --- Channel Management ---
-  server.tool("get_my_channel", "Fetch authenticated YouTube channel details and stats", {}, async () =>
-    ok(await ytFetch("/channels?part=snippet,statistics,brandingSettings,contentDetails&mine=true"))
+  // --- Channel Management & Branding ---
+  server.tool("get_my_channel", "Fetch authenticated YouTube channel details, branding, and stats", {}, async () =>
+    ok(await ytFetch("/channels?part=snippet,statistics,brandingSettings,contentDetails,status&mine=true"))
   );
 
-  server.tool("update_channel_info", "Update channel title, description, keywords, or country", {
+  server.tool("update_channel_info", "Update channel title, description, keywords, default language, or country", {
     channel_id: z.string(),
     title: z.string().optional(),
     description: z.string().optional(),
     keywords: z.string().optional(),
+    default_language: z.string().optional(),
     country: z.string().optional(),
-  }, async ({ channel_id, title, description, keywords, country }) => ok(await ytFetch("/channels?part=snippet,brandingSettings", {
+  }, async ({ channel_id, title, description, keywords, default_language, country }) => ok(await ytFetch("/channels?part=snippet,brandingSettings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       id: channel_id,
-      snippet: { ...(title ? { title } : {}), ...(description ? { description } : {}), ...(country ? { country } : {}) },
+      snippet: {
+        ...(title ? { title } : {}),
+        ...(description ? { description } : {}),
+        ...(default_language ? { defaultLanguage: default_language } : {}),
+        ...(country ? { country } : {}),
+      },
       brandingSettings: { channel: { ...(keywords ? { keywords } : {}) } },
     }),
   })));
+
+  server.tool("upload_channel_banner", "Upload a banner image from public URL and set it as the YouTube channel banner", {
+    channel_id: z.string(),
+    image_url: z.string().url().describe("Public HTTPS URL of banner image (recommended 2048x1152)"),
+  }, async ({ channel_id, image_url }) => {
+    const token = await getYoutubeAccessToken();
+    const imgRes = await fetch(image_url);
+    const buffer = Buffer.from(await imgRes.arrayBuffer());
+
+    const upRes = await fetch(`${YT_UPLOAD_BASE}/channelBanners/insert`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": imgRes.headers.get("content-type") || "image/jpeg",
+      },
+      body: buffer,
+    });
+    const upData = await upRes.json();
+    if (!upData.url) return ok({ error: "Banner upload failed", details: upData });
+
+    const setRes = await ytFetch("/channels?part=brandingSettings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: channel_id,
+        brandingSettings: { image: { bannerExternalUrl: upData.url } },
+      }),
+    });
+    return ok({ banner_url: upData.url, channel: setRes });
+  });
+
+  server.tool("set_channel_watermark", "Upload and set a branding watermark overlay on all channel videos", {
+    channel_id: z.string(),
+    image_url: z.string().url().describe("Public HTTPS URL of PNG/GIF watermark image"),
+    timing_type: z.enum(["offsetFromStart", "offsetFromEnd"]).default("offsetFromEnd"),
+    offset_ms: z.number().default(15000),
+    duration_ms: z.number().default(15000),
+  }, async ({ channel_id, image_url, timing_type, offset_ms, duration_ms }) => {
+    const token = await getYoutubeAccessToken();
+    const imgRes = await fetch(image_url);
+    const buffer = Buffer.from(await imgRes.arrayBuffer());
+
+    const metadata = JSON.stringify({
+      timing: { type: timing_type, offsetMs: String(offset_ms), durationMs: String(duration_ms) },
+      position: { type: "corner", cornerPosition: "bottomRight" },
+    });
+
+    const boundary = `----SankalpBoundary${Date.now()}`;
+    const part1 = Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`);
+    const part2Header = Buffer.from(`--${boundary}\r\nContent-Type: ${imgRes.headers.get("content-type") || "image/png"}\r\n\r\n`);
+    const endBoundary = Buffer.from(`\r\n--${boundary}--`);
+    const multipartBody = Buffer.concat([part1, part2Header, buffer, endBoundary]);
+
+    const res = await fetch(`${YT_UPLOAD_BASE}/watermarks/set?channelId=${channel_id}&uploadType=multipart`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+      },
+      body: multipartBody,
+    });
+    const text = await res.text();
+    return ok(text ? JSON.parse(text) : { status: res.status, message: "Watermark set successfully" });
+  });
+
+  server.tool("unset_channel_watermark", "Remove the branding watermark from a YouTube channel", {
+    channel_id: z.string(),
+  }, async ({ channel_id }) => ok(await ytFetch(`/watermarks/unset?channelId=${channel_id}`, { method: "POST" })));
 
   server.tool("list_channel_sections", "List homepage shelf sections of the channel", {}, async () =>
     ok(await ytFetch("/channelSections?part=snippet,contentDetails&mine=true"))
   );
 
-  // --- Videos & Uploads ---
+  server.tool("list_channel_activities", "List recent channel activity feed events", {
+    max_results: z.number().min(1).max(50).default(20),
+  }, async ({ max_results }) => ok(await ytFetch(`/activities?part=snippet,contentDetails&mine=true&maxResults=${max_results}`)));
+
+  server.tool("list_video_categories", "List valid YouTube video category IDs for a region (e.g. IN)", {
+    region_code: z.string().default("IN"),
+  }, async ({ region_code }) => ok(await ytFetch(`/videoCategories?part=snippet&regionCode=${region_code}`, {}, false)));
+
+  // --- Videos, Uploads & Scheduling ---
   server.tool("list_my_videos", "List most recent videos and Shorts uploaded to the channel", {
     max_results: z.number().min(1).max(50).default(15),
   }, async ({ max_results }) => ok(await ytFetch(`/search?part=snippet&forMine=true&type=video&order=date&maxResults=${max_results}`)));
@@ -89,21 +171,26 @@ export function createYoutubeServer() {
     max_results: z.number().min(1).max(50).default(10),
   }, async ({ max_results }) => ok(await ytFetch(`/search?part=snippet&forMine=true&type=video&order=viewCount&maxResults=${max_results}`)));
 
-  server.tool("get_video_details", "Fetch statistics, duration, tags, and privacy status for a video", {
+  server.tool("get_video_details", "Fetch statistics, duration, tags, scheduling, and privacy status for a video", {
     video_id: z.string(),
   }, async ({ video_id }) => ok(await ytFetch(`/videos?part=snippet,statistics,contentDetails,status&id=${video_id}`)));
 
-  server.tool("upload_video_from_url", "Download an MP4 video from a public HTTPS URL and upload to YouTube", {
+  server.tool("upload_video_from_url", "Upload an MP4 video from public HTTPS URL with optional scheduled publishAt time", {
     video_url: z.string().url(),
     title: z.string(),
     description: z.string().optional().default(""),
     tags: z.array(z.string()).optional(),
     category_id: z.string().default("22"),
     privacy_status: z.enum(["public", "unlisted", "private"]).default("private"),
-  }, async ({ video_url, title, description, tags, category_id, privacy_status }) => {
+    publish_at: z.string().optional().describe("ISO 8601 UTC timestamp e.g. 2026-12-15T14:30:00Z (requires privacy_status=private)"),
+    made_for_kids: z.boolean().optional(),
+    default_language: z.string().optional(),
+  }, async ({ video_url, title, description, tags, category_id, privacy_status, publish_at, made_for_kids, default_language }) => {
     const token = await getYoutubeAccessToken();
     const videoRes = await fetch(video_url);
     const buffer = Buffer.from(await videoRes.arrayBuffer());
+
+    const effectivePrivacy = publish_at ? "private" : privacy_status;
 
     const initRes = await fetch(`${YT_UPLOAD_BASE}/videos?uploadType=resumable&part=snippet,status`, {
       method: "POST",
@@ -114,8 +201,18 @@ export function createYoutubeServer() {
         "X-Upload-Content-Type": "video/mp4",
       },
       body: JSON.stringify({
-        snippet: { title, description, tags, categoryId: category_id },
-        status: { privacyStatus: privacy_status },
+        snippet: {
+          title,
+          description,
+          tags,
+          categoryId: category_id,
+          ...(default_language ? { defaultLanguage: default_language } : {}),
+        },
+        status: {
+          privacyStatus: effectivePrivacy,
+          ...(publish_at ? { publishAt: publish_at } : {}),
+          ...(made_for_kids !== undefined ? { selfDeclaredMadeForKids: made_for_kids } : {}),
+        },
       }),
     });
     const uploadUrl = initRes.headers.get("location");
@@ -144,28 +241,36 @@ export function createYoutubeServer() {
     return ok(await res.json());
   });
 
-  server.tool("update_video_metadata", "Update title, description, tags, category, or privacy status", {
+  server.tool("update_video_metadata", "Update title, description, tags, category, privacy status, or scheduled publishAt", {
     video_id: z.string(),
     title: z.string(),
     description: z.string().optional(),
     tags: z.array(z.string()).optional(),
     category_id: z.string().default("22"),
     privacy_status: z.enum(["public", "unlisted", "private"]).optional(),
-  }, async ({ video_id, title, description, tags, category_id, privacy_status }) => ok(await ytFetch("/videos?part=snippet,status", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: video_id,
-      snippet: { title, description, tags, categoryId: category_id },
-      ...(privacy_status ? { status: { privacyStatus: privacy_status } } : {}),
-    }),
-  })));
+    publish_at: z.string().optional().describe("ISO 8601 UTC timestamp e.g. 2026-12-15T14:30:00Z (requires privacy_status=private)"),
+    made_for_kids: z.boolean().optional(),
+  }, async ({ video_id, title, description, tags, category_id, privacy_status, publish_at, made_for_kids }) => {
+    const statusObj = {
+      ...(publish_at ? { privacyStatus: "private", publishAt: publish_at } : privacy_status ? { privacyStatus: privacy_status } : {}),
+      ...(made_for_kids !== undefined ? { selfDeclaredMadeForKids: made_for_kids } : {}),
+    };
+    return ok(await ytFetch("/videos?part=snippet,status", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: video_id,
+        snippet: { title, description, tags, categoryId: category_id },
+        ...(Object.keys(statusObj).length ? { status: statusObj } : {}),
+      }),
+    }));
+  });
 
   server.tool("delete_video", "Permanently delete a video from YouTube", {
     video_id: z.string(),
   }, async ({ video_id }) => ok(await ytFetch(`/videos?id=${video_id}`, { method: "DELETE" })));
 
-  // --- Video Ratings & Captions ---
+  // --- Video Ratings & Full Captions CRUD ---
   server.tool("rate_video", "Like, dislike, or remove rating on a YouTube video", {
     video_id: z.string(),
     rating: z.enum(["like", "dislike", "none"]),
@@ -178,6 +283,100 @@ export function createYoutubeServer() {
   server.tool("list_captions", "List subtitle and caption tracks available on a YouTube video", {
     video_id: z.string(),
   }, async ({ video_id }) => ok(await ytFetch(`/captions?part=snippet&videoId=${video_id}`)));
+
+  server.tool("upload_caption", "Upload a new subtitle/caption track (SRT/VTT text) to a YouTube video", {
+    video_id: z.string(),
+    language: z.string().default("kn").describe("ISO language code e.g. kn, en, hi"),
+    name: z.string().default("Kannada").describe("Track display name"),
+    caption_text: z.string().describe("Full SRT or WebVTT subtitle content"),
+    is_draft: z.boolean().default(false),
+  }, async ({ video_id, language, name, caption_text, is_draft }) => {
+    const token = await getYoutubeAccessToken();
+    const metadata = JSON.stringify({
+      snippet: { videoId: video_id, language, name, isDraft: is_draft },
+    });
+    const boundary = `----SankalpCaption${Date.now()}`;
+    const body = [
+      `--${boundary}`,
+      "Content-Type: application/json; charset=UTF-8",
+      "",
+      metadata,
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      caption_text,
+      `--${boundary}--`,
+    ].join("\r\n");
+
+    const res = await fetch(`${YT_UPLOAD_BASE}/captions?uploadType=multipart&part=snippet`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    });
+    return ok(await res.json());
+  });
+
+  server.tool("update_caption", "Edit/replace an existing caption track text or draft status", {
+    caption_id: z.string(),
+    caption_text: z.string().optional().describe("Updated SRT or WebVTT subtitle content"),
+    is_draft: z.boolean().optional(),
+  }, async ({ caption_id, caption_text, is_draft }) => {
+    const token = await getYoutubeAccessToken();
+    const metadata = JSON.stringify({
+      id: caption_id,
+      ...(is_draft !== undefined ? { snippet: { isDraft: is_draft } } : {}),
+    });
+
+    if (!caption_text) {
+      return ok(await ytFetch("/captions?part=snippet", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: metadata,
+      }));
+    }
+
+    const boundary = `----SankalpCaptionUpd${Date.now()}`;
+    const body = [
+      `--${boundary}`,
+      "Content-Type: application/json; charset=UTF-8",
+      "",
+      metadata,
+      `--${boundary}`,
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      caption_text,
+      `--${boundary}--`,
+    ].join("\r\n");
+
+    const res = await fetch(`${YT_UPLOAD_BASE}/captions?uploadType=multipart&part=snippet`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    });
+    return ok(await res.json());
+  });
+
+  server.tool("download_caption", "Download the text of a caption track by caption ID", {
+    caption_id: z.string(),
+    tfmt: z.enum(["srt", "vtt", "sbv"]).default("srt"),
+  }, async ({ caption_id, tfmt }) => {
+    const token = await getYoutubeAccessToken();
+    const res = await fetch(`${YT_BASE}/captions/${caption_id}?tfmt=${tfmt}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const text = await res.text();
+    return ok({ caption_id, format: tfmt, content: text });
+  });
+
+  server.tool("delete_caption", "Delete a caption track by caption ID", {
+    caption_id: z.string(),
+  }, async ({ caption_id }) => ok(await ytFetch(`/captions?id=${caption_id}`, { method: "DELETE" })));
 
   // --- Comments & Replies (Full Suite) ---
   server.tool("list_video_comments", "Fetch top-level comments AND inline replies on a YouTube video", {
@@ -223,7 +422,7 @@ export function createYoutubeServer() {
     body: JSON.stringify({ id: comment_id, snippet: { textOriginal: new_text } }),
   })));
 
-  server.tool("set_comment_moderation_status", "Approve, hold for review, or reject spam comments", {
+  server.tool("set_comment_moderation_status", "Approve, hold for review, or reject spam comments (set ban_author=true to hide user from channel)", {
     comment_ids: z.array(z.string()).min(1).describe("Array of comment IDs to moderate"),
     moderation_status: z.enum(["published", "heldForReview", "rejected"]),
     ban_author: z.boolean().default(false),
@@ -290,7 +489,7 @@ export function createYoutubeServer() {
     playlist_item_id: z.string(),
   }, async ({ playlist_item_id }) => ok(await ytFetch(`/playlistItems?id=${playlist_item_id}`, { method: "DELETE" })));
 
-  // --- Search, Subscriptions & Analytics ---
+  // --- Search, Subscriptions, Subscribers & Analytics ---
   server.tool("search_youtube", "Search YouTube for videos, channels, or playlists", {
     query: z.string(),
     type: z.enum(["video", "channel", "playlist"]).default("video"),
@@ -300,6 +499,10 @@ export function createYoutubeServer() {
   server.tool("list_subscriptions", "List channels subscribed to by the authenticated account", {
     max_results: z.number().default(25),
   }, async ({ max_results }) => ok(await ytFetch(`/subscriptions?part=snippet&mine=true&maxResults=${max_results}`)));
+
+  server.tool("list_my_subscribers", "List public subscribers who subscribed to your YouTube channel", {
+    max_results: z.number().min(1).max(50).default(25),
+  }, async ({ max_results }) => ok(await ytFetch(`/subscriptions?part=snippet,subscriberSnippet&mySubscribers=true&maxResults=${max_results}`)));
 
   server.tool("subscribe_channel", "Subscribe to a YouTube channel by Channel ID", {
     channel_id: z.string(),
