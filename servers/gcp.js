@@ -26,7 +26,10 @@ async function getGcpAccessToken() {
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsignedJwt}.${signature}` }),
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: `${unsignedJwt}.${signature}`,
+    }),
   });
   const tokenData = await tokenRes.json();
   if (!tokenData.access_token) throw new Error(`GCP OAuth error: ${JSON.stringify(tokenData)}`);
@@ -46,8 +49,9 @@ async function gcpFetch(url, options = {}) {
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
 export function createGcpServer() {
-  const server = new McpServer({ name: "gcp-mcp", version: "2.0.0" });
+  const server = new McpServer({ name: "gcp-mcp", version: "3.0.0" });
 
+  // --- Projects & Compute Engine VMs ---
   server.tool("list_all_gcp_projects", "List all active Google Cloud projects accessible by the Service Account", {}, async () =>
     ok(await gcpFetch("https://cloudresourcemanager.googleapis.com/v1/projects"))
   );
@@ -59,6 +63,15 @@ export function createGcpServer() {
     return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/aggregated/instances`));
   });
 
+  server.tool("get_vm_details", "Get detailed specs, external/internal IP addresses, machine type, and disk info for a specific VM", {
+    project_id: z.string().optional(),
+    zone: z.string(),
+    instance_name: z.string(),
+  }, async ({ project_id, zone, instance_name }) => {
+    const pid = project_id || process.env.GCP_PROJECT_ID;
+    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}`));
+  });
+
   server.tool("control_vm_power", "Start, stop, or reset a Google Cloud VM instance", {
     project_id: z.string().optional(),
     zone: z.string(),
@@ -66,7 +79,9 @@ export function createGcpServer() {
     action: z.enum(["start", "stop", "reset"]),
   }, async ({ project_id, zone, instance_name, action }) => {
     const pid = project_id || process.env.GCP_PROJECT_ID;
-    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/${action}`, { method: "POST" }));
+    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/${action}`, {
+      method: "POST",
+    }));
   });
 
   server.tool("get_vm_console_logs", "Fetch the latest serial console output logs from a GCP VM", {
@@ -78,6 +93,7 @@ export function createGcpServer() {
     return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/serialPort`));
   });
 
+  // --- Snapshots & Firewall ---
   server.tool("list_snapshots", "List all Compute Engine disk snapshots in a project", {
     project_id: z.string().optional(),
   }, async ({ project_id }) => {
@@ -85,14 +101,39 @@ export function createGcpServer() {
     return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/snapshots`));
   });
 
+  server.tool("create_snapshot", "Create a backup disk snapshot from a Compute Engine persistent disk", {
+    project_id: z.string().optional(),
+    zone: z.string(),
+    disk_name: z.string().describe("Source disk name (usually same as VM instance_name)"),
+    snapshot_name: z.string().describe("Lowercase name e.g. backup-2026-12-13"),
+    description: z.string().optional(),
+  }, async ({ project_id, zone, disk_name, snapshot_name, description }) => {
+    const pid = project_id || process.env.GCP_PROJECT_ID;
+    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/disks/${disk_name}/createSnapshot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: snapshot_name, ...(description ? { description } : {}) }),
+    }));
+  });
+
   server.tool("delete_snapshot", "Permanently delete a Compute Engine snapshot", {
     project_id: z.string().optional(),
     snapshot_name: z.string(),
   }, async ({ project_id, snapshot_name }) => {
     const pid = project_id || process.env.GCP_PROJECT_ID;
-    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/snapshots/${snapshot_name}`, { method: "DELETE" }));
+    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/snapshots/${snapshot_name}`, {
+      method: "DELETE",
+    }));
   });
 
+  server.tool("list_firewall_rules", "List VPC firewall rules and open ports in a GCP project", {
+    project_id: z.string().optional(),
+  }, async ({ project_id }) => {
+    const pid = project_id || process.env.GCP_PROJECT_ID;
+    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/firewalls`));
+  });
+
+  // --- Cloud Run & Cloud Storage ---
   server.tool("list_cloud_run_services", "List all Cloud Run services and live URLs in a project", {
     project_id: z.string().optional(),
     region: z.string().default("asia-south1"),
@@ -106,6 +147,15 @@ export function createGcpServer() {
   }, async ({ project_id }) => {
     const pid = project_id || process.env.GCP_PROJECT_ID;
     return ok(await gcpFetch(`https://storage.googleapis.com/storage/v1/b?project=${pid}`));
+  });
+
+  server.tool("list_bucket_objects", "List files/objects inside a specific Google Cloud Storage bucket", {
+    bucket_name: z.string(),
+    prefix: z.string().optional(),
+    max_results: z.number().default(50),
+  }, async ({ bucket_name, prefix, max_results }) => {
+    const prefixParam = prefix ? `&prefix=${encodeURIComponent(prefix)}` : "";
+    return ok(await gcpFetch(`https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket_name)}/o?maxResults=${max_results}${prefixParam}`));
   });
 
   return server;
