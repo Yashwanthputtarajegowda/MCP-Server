@@ -49,7 +49,7 @@ async function gcpFetch(url, options = {}) {
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
 export function createGcpServer() {
-  const server = new McpServer({ name: "gcp-mcp", version: "3.0.0" });
+  const server = new McpServer({ name: "gcp-mcp", version: "3.1.0" });
 
   // --- Projects & Compute Engine VMs ---
   server.tool("list_all_gcp_projects", "List all active Google Cloud projects accessible by the Service Account", {}, async () =>
@@ -84,13 +84,57 @@ export function createGcpServer() {
     }));
   });
 
+  server.tool("run_command_on_vm", "Execute any Linux shell command inside a GCP VM without SSH", {
+    project_id: z.string().optional(),
+    zone: z.string(),
+    instance_name: z.string(),
+    command: z.string(),
+    auto_restart_if_stopped: z.boolean().optional(),
+  }, async ({ project_id, zone, instance_name, command, auto_restart_if_stopped }) => {
+    const pid = project_id || process.env.GCP_PROJECT_ID;
+    const baseUrl = `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(pid)}/zones/${encodeURIComponent(zone)}/instances/${encodeURIComponent(instance_name)}`;
+    const inst = await gcpFetch(baseUrl);
+    const jobId = `MCP_CMD_${Date.now()}`;
+    const script = [
+      "#!/bin/bash",
+      `echo "=== ${jobId}_START ===" > /dev/ttyS0`,
+      `${command} > /tmp/${jobId}.out 2>&1`,
+      `EXIT_CODE=$?`,
+      `cat /tmp/${jobId}.out > /dev/ttyS0`,
+      `echo "=== ${jobId}_END (exit=$EXIT_CODE) ===" > /dev/ttyS0`,
+    ].join("\n");
+    const items = (inst.metadata?.items || []).filter(
+      (i) => i.key !== "startup-script" && i.key !== "serial-port-logging-enable"
+    );
+    items.push(
+      { key: "serial-port-logging-enable", value: "true" },
+      { key: "startup-script", value: script }
+    );
+    await gcpFetch(`${baseUrl}/setMetadata`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fingerprint: inst.metadata.fingerprint, items }),
+    });
+    if (inst.status === "RUNNING") {
+      await gcpFetch(`${baseUrl}/reset`, { method: "POST" });
+    } else if (auto_restart_if_stopped) {
+      await gcpFetch(`${baseUrl}/start`, { method: "POST" });
+    } else {
+      return ok({ status: "vm_stopped", note: "Pass auto_restart_if_stopped=true to boot and execute." });
+    }
+    return ok({ status: "dispatched", job_id: jobId, note: "Wait ~20s and call get_vm_console_logs." });
+  });
+
   server.tool("get_vm_console_logs", "Fetch the latest serial console output logs from a GCP VM", {
     project_id: z.string().optional(),
     zone: z.string(),
     instance_name: z.string(),
   }, async ({ project_id, zone, instance_name }) => {
     const pid = project_id || process.env.GCP_PROJECT_ID;
-    return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/serialPort`));
+    const data = await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/serialPort?port=1`);
+    const out = data.contents || "";
+    const idx = out.lastIndexOf("=== MCP_CMD_");
+    return ok({ output: idx !== -1 ? out.slice(Math.max(0, idx - 200)) : out.slice(-3000) });
   });
 
   // --- Snapshots & Firewall ---
