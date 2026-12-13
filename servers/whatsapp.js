@@ -24,32 +24,71 @@ async function waSend(body) {
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
 export function createWhatsappServer() {
-  const server = new McpServer({ name: "whatsapp-mcp", version: "2.0.0" });
+  const server = new McpServer({ name: "whatsapp-mcp", version: "3.0.0" });
 
-  server.tool("get_whatsapp_account_status", "Verify WhatsApp Business phone number status and display name", {}, async () => {
+  // --- Account & Business Profile Management ---
+  server.tool("get_whatsapp_account_status", "Verify WhatsApp Business phone number status, display name, and quality rating", {}, async () => {
     const { token, phoneId } = getWaEnv();
     const res = await fetch(`${WA_BASE}/${phoneId}?fields=id,display_phone_number,verified_name,quality_rating,status&access_token=${token}`);
     return ok(await res.json());
   });
 
-  server.tool("send_text_message", "Send a WhatsApp text message", {
+  server.tool("get_business_profile", "Fetch WhatsApp Business profile details (about, address, description, email, websites)", {}, async () => {
+    const { token, phoneId } = getWaEnv();
+    const res = await fetch(`${WA_BASE}/${phoneId}/whatsapp_business_profile?fields=about,address,description,email,profile_picture_url,websites,vertical&access_token=${token}`);
+    return ok(await res.json());
+  });
+
+  server.tool("update_business_profile", "Update WhatsApp Business profile about text, description, address, email, or websites", {
+    about: z.string().max(139).optional().describe("Short status/About text shown under phone number"),
+    description: z.string().max(512).optional().describe("Business description"),
+    address: z.string().max(256).optional(),
+    email: z.string().email().optional(),
+    websites: z.array(z.string().url()).max(2).optional(),
+    vertical: z.enum(["UNDEFINED", "OTHER", "AUTO", "BEAUTY", "APPAREL", "EDU", "ENTERTAIN", "EVENT_PLAN", "FINANCE", "GROCERY", "GOVT", "HOTEL", "HEALTH", "NONPROFIT", "PROF_SERVICES", "RETAIL", "TRAVEL", "RESTAURANT", "NOT_A_BIZ"]).optional(),
+  }, async (args) => {
+    const { token, phoneId } = getWaEnv();
+    const res = await fetch(`${WA_BASE}/${phoneId}/whatsapp_business_profile`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", ...args }),
+    });
+    return ok(await res.json());
+  });
+
+  // --- Messaging (Text, Quote Reply, Reaction, Media, Location) ---
+  server.tool("send_text_message", "Send a WhatsApp text message (supports optional reply_to_message_id)", {
     to: z.string(),
     text: z.string(),
     preview_url: z.boolean().default(false),
-  }, async ({ to, text, preview_url }) => ok(await waSend({ to, type: "text", text: { body: text, preview_url } })));
+    reply_to_message_id: z.string().optional().describe("Optional wamid... to quote-reply to a specific message"),
+  }, async ({ to, text, preview_url, reply_to_message_id }) => ok(await waSend({
+    to,
+    type: "text",
+    ...(reply_to_message_id ? { context: { message_id: reply_to_message_id } } : {}),
+    text: { body: text, preview_url },
+  })));
 
-  server.tool("send_template_message", "Send an approved WhatsApp Business template message", {
+  server.tool("reply_to_message", "Quote-reply directly to an incoming WhatsApp message ID (wamid...)", {
     to: z.string(),
-    template_name: z.string(),
-    language_code: z.string().default("en_US"),
-    body_params: z.array(z.string()).optional(),
-  }, async ({ to, template_name, language_code, body_params }) => {
-    const template = { name: template_name, language: { code: language_code } };
-    if (body_params?.length) {
-      template.components = [{ type: "body", parameters: body_params.map((text) => ({ type: "text", text })) }];
-    }
-    return ok(await waSend({ to, type: "template", template }));
-  });
+    message_id: z.string().describe("Incoming WhatsApp Message ID (wamid...)"),
+    text: z.string(),
+  }, async ({ to, message_id, text }) => ok(await waSend({
+    to,
+    type: "text",
+    context: { message_id },
+    text: { body: text },
+  })));
+
+  server.tool("send_reaction", "React with an emoji (e.g. 👍, ❤️, 🙏, 🔥) to a specific WhatsApp message", {
+    to: z.string(),
+    message_id: z.string().describe("Target WhatsApp Message ID (wamid...)"),
+    emoji: z.string().default("👍").describe("Emoji character (pass empty string to remove reaction)"),
+  }, async ({ to, message_id, emoji }) => ok(await waSend({
+    to,
+    type: "reaction",
+    reaction: { message_id, emoji },
+  })));
 
   server.tool("send_image_message", "Send an image on WhatsApp using a public HTTPS URL", {
     to: z.string(),
@@ -70,6 +109,16 @@ export function createWhatsappServer() {
     caption: z.string().optional(),
   }, async ({ to, video_url, caption }) => ok(await waSend({ to, type: "video", video: { link: video_url, caption } })));
 
+  server.tool("send_audio_message", "Send an audio file (MP3/OGG/AAC) on WhatsApp via public HTTPS URL", {
+    to: z.string(),
+    audio_url: z.string().url(),
+  }, async ({ to, audio_url }) => ok(await waSend({ to, type: "audio", audio: { link: audio_url } })));
+
+  server.tool("send_sticker_message", "Send a WebP sticker on WhatsApp via public HTTPS URL", {
+    to: z.string(),
+    sticker_url: z.string().url(),
+  }, async ({ to, sticker_url }) => ok(await waSend({ to, type: "sticker", sticker: { link: sticker_url } })));
+
   server.tool("send_location_message", "Send a geographic location pin on WhatsApp", {
     to: z.string(),
     latitude: z.number(),
@@ -78,18 +127,78 @@ export function createWhatsappServer() {
     address: z.string().optional(),
   }, async ({ to, latitude, longitude, name, address }) => ok(await waSend({ to, type: "location", location: { latitude, longitude, name, address } })));
 
+  server.tool("get_media_url", "Resolve an incoming WhatsApp media_id to its temporary download URL and MIME type", {
+    media_id: z.string(),
+  }, async ({ media_id }) => {
+    const { token } = getWaEnv();
+    const res = await fetch(`${WA_BASE}/${media_id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return ok(await res.json());
+  });
+
+  // --- Interactive Messages (Buttons, List Menus & CTA URL Buttons) ---
   server.tool("send_interactive_buttons", "Send a WhatsApp message with up to 3 quick-reply buttons", {
     to: z.string(),
     body_text: z.string(),
     buttons: z.array(z.string().max(20)).min(1).max(3),
-  }, async ({ to, body_text, buttons }) => ok(await waSend({
+    footer_text: z.string().optional(),
+  }, async ({ to, body_text, buttons, footer_text }) => ok(await waSend({
     to,
     type: "interactive",
     interactive: {
       type: "button",
       body: { text: body_text },
+      ...(footer_text ? { footer: { text: footer_text } } : {}),
       action: {
         buttons: buttons.map((title, idx) => ({ type: "reply", reply: { id: `btn_${idx + 1}`, title } })),
+      },
+    },
+  })));
+
+  server.tool("send_interactive_list", "Send an interactive dropdown list menu with up to 10 selectable options", {
+    to: z.string(),
+    header_text: z.string().optional(),
+    body_text: z.string(),
+    footer_text: z.string().optional(),
+    button_label: z.string().max(20).default("Select Option"),
+    section_title: z.string().max(24).default("Options"),
+    rows: z.array(z.object({
+      id: z.string().max(200),
+      title: z.string().max(24),
+      description: z.string().max(72).optional(),
+    })).min(1).max(10),
+  }, async ({ to, header_text, body_text, footer_text, button_label, section_title, rows }) => ok(await waSend({
+    to,
+    type: "interactive",
+    interactive: {
+      type: "list",
+      ...(header_text ? { header: { type: "text", text: header_text } } : {}),
+      body: { text: body_text },
+      ...(footer_text ? { footer: { text: footer_text } } : {}),
+      action: {
+        button: button_label,
+        sections: [{ title: section_title, rows }],
+      },
+    },
+  })));
+
+  server.tool("send_cta_url_button", "Send a WhatsApp message with a clickable website URL button", {
+    to: z.string(),
+    body_text: z.string(),
+    display_text: z.string().max(20).describe("Button label e.g. Open Link"),
+    url: z.string().url().describe("Target HTTPS URL"),
+    footer_text: z.string().optional(),
+  }, async ({ to, body_text, display_text, url, footer_text }) => ok(await waSend({
+    to,
+    type: "interactive",
+    interactive: {
+      type: "cta_url",
+      body: { text: body_text },
+      ...(footer_text ? { footer: { text: footer_text } } : {}),
+      action: {
+        name: "cta_url",
+        parameters: { display_text, url },
       },
     },
   })));
@@ -98,12 +207,58 @@ export function createWhatsappServer() {
     message_id: z.string(),
   }, async ({ message_id }) => ok(await waSend({ status: "read", message_id })));
 
-  server.tool("list_message_templates", "List WhatsApp Business message templates", {
+  // --- Templates Management ---
+  server.tool("send_template_message", "Send an approved WhatsApp Business template message", {
+    to: z.string(),
+    template_name: z.string(),
+    language_code: z.string().default("en_US"),
+    body_params: z.array(z.string()).optional(),
+  }, async ({ to, template_name, language_code, body_params }) => {
+    const template = { name: template_name, language: { code: language_code } };
+    if (body_params?.length) {
+      template.components = [{ type: "body", parameters: body_params.map((text) => ({ type: "text", text })) }];
+    }
+    return ok(await waSend({ to, type: "template", template }));
+  });
+
+  server.tool("list_message_templates", "List WhatsApp Business message templates and their approval status", {
     limit: z.number().default(20),
   }, async ({ limit }) => {
     const { token, wabaId } = getWaEnv();
     if (!wabaId) return ok({ error: "Set WHATSAPP_WABA_ID in environment variables." });
     const res = await fetch(`${WA_BASE}/${wabaId}/message_templates?limit=${limit}&access_token=${token}`);
+    return ok(await res.json());
+  });
+
+  server.tool("create_message_template", "Create and submit a new WhatsApp Business message template for Meta approval", {
+    name: z.string().describe("Lowercase snake_case template name e.g. order_update_kn"),
+    category: z.enum(["UTILITY", "MARKETING", "AUTHENTICATION"]).default("UTILITY"),
+    language: z.string().default("en_US"),
+    body_text: z.string().describe("Template body text (use {{1}}, {{2}} for variables)"),
+    footer_text: z.string().optional(),
+  }, async ({ name, category, language, body_text, footer_text }) => {
+    const { token, wabaId } = getWaEnv();
+    if (!wabaId) return ok({ error: "Set WHATSAPP_WABA_ID in environment variables." });
+    const components = [{ type: "BODY", text: body_text }];
+    if (footer_text) components.push({ type: "FOOTER", text: footer_text });
+
+    const res = await fetch(`${WA_BASE}/${wabaId}/message_templates`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name, category, language, components }),
+    });
+    return ok(await res.json());
+  });
+
+  server.tool("delete_message_template", "Delete a WhatsApp Business message template by name", {
+    name: z.string(),
+  }, async ({ name }) => {
+    const { token, wabaId } = getWaEnv();
+    if (!wabaId) return ok({ error: "Set WHATSAPP_WABA_ID in environment variables." });
+    const res = await fetch(`${WA_BASE}/${wabaId}/message_templates?name=${encodeURIComponent(name)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
     return ok(await res.json());
   });
 
