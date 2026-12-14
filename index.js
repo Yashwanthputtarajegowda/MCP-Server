@@ -20,6 +20,17 @@ app.use(cors());
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
+// Ensure Accept header includes both application/json and text/event-stream for MCP SDK compatibility
+app.use((req, res, next) => {
+  if (req.path.startsWith("/mcp/")) {
+    const accept = req.headers.accept || "";
+    if (!accept.includes("application/json") || !accept.includes("text/event-stream")) {
+      req.headers.accept = "application/json, text/event-stream";
+    }
+  }
+  next();
+});
+
 function getBaseUrl(req) {
   const proto = (req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
   const host = (req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000").split(",")[0].trim();
