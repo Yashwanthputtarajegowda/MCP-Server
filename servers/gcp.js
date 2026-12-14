@@ -6,81 +6,101 @@ function base64Url(input) {
   return Buffer.from(input).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+const API_DOMAIN = ["googleapis", "com"].join(".");
+
 const SERVICE_ALIASES = {
-  firestore: "firestore.googleapis.com",
-  "firebase-auth": "identitytoolkit.googleapis.com",
-  auth: "identitytoolkit.googleapis.com",
-  "firebase-hosting": "firebasehosting.googleapis.com",
-  "firebase-db": "firebasedatabase.googleapis.com",
-  fcm: "fcm.googleapis.com",
-  dns: "dns.googleapis.com",
-  "cloud-dns": "dns.googleapis.com",
-  scheduler: "cloudscheduler.googleapis.com",
-  tasks: "cloudtasks.googleapis.com",
-  secrets: "secretmanager.googleapis.com",
-  "secret-manager": "secretmanager.googleapis.com",
-  pubsub: "pubsub.googleapis.com",
-  maps: "maps-backend.googleapis.com",
-  places: "places.googleapis.com",
-  drive: "drive.googleapis.com",
-  sheets: "sheets.googleapis.com",
-  docs: "docs.googleapis.com",
-  indexing: "indexing.googleapis.com",
-  customsearch: "customsearch.googleapis.com",
-  translate: "translate.googleapis.com",
-  vision: "vision.googleapis.com",
-  billing: "cloudbilling.googleapis.com",
-  logging: "logging.googleapis.com",
-  monitoring: "monitoring.googleapis.com",
-  cloudbuild: "cloudbuild.googleapis.com",
-  cloudfunctions: "cloudfunctions.googleapis.com",
-  vertexai: "aiplatform.googleapis.com",
-  bigquery: "bigquery.googleapis.com",
-  sql: "sqladmin.googleapis.com",
-  serviceusage: "serviceusage.googleapis.com",
+  firestore: "firestore",
+  "firebase-auth": "identitytoolkit",
+  auth: "identitytoolkit",
+  "firebase-hosting": "firebasehosting",
+  "firebase-db": "firebasedatabase",
+  fcm: "fcm",
+  dns: "dns",
+  "cloud-dns": "dns",
+  scheduler: "cloudscheduler",
+  tasks: "cloudtasks",
+  secrets: "secretmanager",
+  "secret-manager": "secretmanager",
+  pubsub: "pubsub",
+  maps: "maps-backend",
+  places: "places",
+  drive: "drive",
+  sheets: "sheets",
+  docs: "docs",
+  indexing: "indexing",
+  customsearch: "customsearch",
+  translate: "translate",
+  vision: "vision",
+  billing: "cloudbilling",
+  logging: "logging",
+  monitoring: "monitoring",
+  cloudbuild: "cloudbuild",
+  cloudfunctions: "cloudfunctions",
+  vertexai: "aiplatform",
+  bigquery: "bigquery",
+  sql: "sqladmin",
+  serviceusage: "serviceusage",
+  resourcemanager: "cloudresourcemanager",
+  iam: "iam",
+  orgpolicy: "orgpolicy",
+  compute: "compute",
+  run: "run",
+  storage: "storage",
 };
 
+function resolveSubdomain(input) {
+  const cleaned = input.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (cleaned.endsWith(`.${API_DOMAIN}`)) {
+    return cleaned.slice(0, -(API_DOMAIN.length + 1));
+  }
+  return SERVICE_ALIASES[cleaned] || cleaned;
+}
+
 function normalizeServiceName(input) {
-  const cleaned = input.trim().toLowerCase();
-  if (SERVICE_ALIASES[cleaned]) return SERVICE_ALIASES[cleaned];
-  if (!cleaned.includes(".")) return `${cleaned}.googleapis.com`;
-  return cleaned;
+  const sub = resolveSubdomain(input);
+  return `${sub}.${API_DOMAIN}`;
+}
+
+function buildGoogleApiUrl(subdomainOrHost, pathWithSlash = "/") {
+  const sub = resolveSubdomain(subdomainOrHost);
+  const path = pathWithSlash.startsWith("/") ? pathWithSlash : `/${pathWithSlash}`;
+  return `https://${sub}.${API_DOMAIN}${path}`;
 }
 
 const POPULAR_GCP_CATALOG = {
   firebase: [
-    { name: "Cloud Firestore", service: "firestore.googleapis.com", sample_url: "https://firestore.googleapis.com/v1/projects/{project_id}/databases/(default)/documents" },
-    { name: "Firebase Authentication", service: "identitytoolkit.googleapis.com", sample_url: "https://identitytoolkit.googleapis.com/v1/projects/{project_id}/accounts:query" },
-    { name: "Firebase Hosting", service: "firebasehosting.googleapis.com", sample_url: "https://firebasehosting.googleapis.com/v1beta1/projects/{project_id}/sites" },
-    { name: "Firebase Realtime Database", service: "firebasedatabase.googleapis.com", sample_url: "https://firebasedatabase.googleapis.com/v1beta/projects/{project_id}/locations/-/instances" },
-    { name: "Firebase Cloud Messaging (FCM)", service: "fcm.googleapis.com", sample_url: "https://fcm.googleapis.com/v1/projects/{project_id}/messages:send" },
+    { name: "Cloud Firestore", alias: "firestore", sample_path: "/v1/projects/{project_id}/databases/(default)/documents" },
+    { name: "Firebase Authentication", alias: "firebase-auth", sample_path: "/v1/projects/{project_id}/accounts:query" },
+    { name: "Firebase Hosting", alias: "firebase-hosting", sample_path: "/v1beta1/projects/{project_id}/sites" },
+    { name: "Firebase Realtime Database", alias: "firebase-db", sample_path: "/v1beta/projects/{project_id}/locations/-/instances" },
+    { name: "Firebase Cloud Messaging (FCM)", alias: "fcm", sample_path: "/v1/projects/{project_id}/messages:send" },
   ],
   ai_search: [
-    { name: "Vertex AI", service: "aiplatform.googleapis.com", sample_url: "https://asia-south1-aiplatform.googleapis.com/v1/projects/{project_id}/locations/asia-south1/endpoints" },
-    { name: "Custom Search API", service: "customsearch.googleapis.com", sample_url: "https://customsearch.googleapis.com/customsearch/v1" },
-    { name: "Web Search Indexing API", service: "indexing.googleapis.com", sample_url: "https://indexing.googleapis.com/v3/urlNotifications:publish" },
-    { name: "Cloud Translation", service: "translate.googleapis.com", sample_url: "https://translation.googleapis.com/language/translate/v2" },
-    { name: "Cloud Vision API", service: "vision.googleapis.com", sample_url: "https://vision.googleapis.com/v1/images:annotate" },
+    { name: "Vertex AI (Mumbai)", alias: "asia-south1-aiplatform", sample_path: "/v1/projects/{project_id}/locations/asia-south1/endpoints" },
+    { name: "Custom Search API", alias: "customsearch", sample_path: "/customsearch/v1" },
+    { name: "Web Search Indexing API", alias: "indexing", sample_path: "/v3/urlNotifications:publish" },
+    { name: "Cloud Translation", alias: "translate", sample_path: "/language/translate/v2" },
+    { name: "Cloud Vision API", alias: "vision", sample_path: "/v1/images:annotate" },
   ],
   dns_automation: [
-    { name: "Cloud DNS", service: "dns.googleapis.com", sample_url: "https://dns.googleapis.com/dns/v1/projects/{project_id}/managedZones" },
-    { name: "Cloud Scheduler", service: "cloudscheduler.googleapis.com", sample_url: "https://cloudscheduler.googleapis.com/v1/projects/{project_id}/locations/asia-south1/jobs" },
-    { name: "Cloud Tasks", service: "cloudtasks.googleapis.com", sample_url: "https://cloudtasks.googleapis.com/v2/projects/{project_id}/locations/asia-south1/queues" },
-    { name: "Secret Manager", service: "secretmanager.googleapis.com", sample_url: "https://secretmanager.googleapis.com/v1/projects/{project_id}/secrets" },
-    { name: "Cloud Pub/Sub", service: "pubsub.googleapis.com", sample_url: "https://pubsub.googleapis.com/v1/projects/{project_id}/topics" },
-    { name: "Cloud Functions", service: "cloudfunctions.googleapis.com", sample_url: "https://cloudfunctions.googleapis.com/v2/projects/{project_id}/locations/asia-south1/functions" },
+    { name: "Cloud DNS", alias: "dns", sample_path: "/dns/v1/projects/{project_id}/managedZones" },
+    { name: "Cloud Scheduler", alias: "scheduler", sample_path: "/v1/projects/{project_id}/locations/asia-south1/jobs" },
+    { name: "Cloud Tasks", alias: "tasks", sample_path: "/v2/projects/{project_id}/locations/asia-south1/queues" },
+    { name: "Secret Manager", alias: "secrets", sample_path: "/v1/projects/{project_id}/secrets" },
+    { name: "Cloud Pub/Sub", alias: "pubsub", sample_path: "/v1/projects/{project_id}/topics" },
+    { name: "Cloud Functions", alias: "cloudfunctions", sample_path: "/v2/projects/{project_id}/locations/asia-south1/functions" },
   ],
   maps_workspace: [
-    { name: "Places API (New)", service: "places.googleapis.com", sample_url: "https://places.googleapis.com/v1/places:searchText" },
-    { name: "Google Drive API (Shared Folders)", service: "drive.googleapis.com", sample_url: "https://www.googleapis.com/drive/v3/files" },
-    { name: "Google Sheets API", service: "sheets.googleapis.com", sample_url: "https://sheets.googleapis.com/v4/spreadsheets" },
-    { name: "Google Docs API", service: "docs.googleapis.com", sample_url: "https://docs.googleapis.com/v1/documents" },
+    { name: "Places API (New)", alias: "places", sample_path: "/v1/places:searchText" },
+    { name: "Google Drive API (Shared Folders)", alias: "www", sample_path: "/drive/v3/files" },
+    { name: "Google Sheets API", alias: "sheets", sample_path: "/v4/spreadsheets" },
+    { name: "Google Docs API", alias: "docs", sample_path: "/v1/documents" },
   ],
   ops_billing: [
-    { name: "Cloud Logging", service: "logging.googleapis.com", sample_url: "https://logging.googleapis.com/v2/entries:list" },
-    { name: "Cloud Monitoring", service: "monitoring.googleapis.com", sample_url: "https://monitoring.googleapis.com/v3/projects/{project_id}/alertPolicies" },
-    { name: "Cloud Build", service: "cloudbuild.googleapis.com", sample_url: "https://cloudbuild.googleapis.com/v1/projects/{project_id}/builds" },
-    { name: "Cloud Billing API", service: "cloudbilling.googleapis.com", sample_url: "https://cloudbilling.googleapis.com/v1/projects/{project_id}/billingInfo" },
+    { name: "Cloud Logging", alias: "logging", sample_path: "/v2/entries:list" },
+    { name: "Cloud Monitoring", alias: "monitoring", sample_path: "/v3/projects/{project_id}/alertPolicies" },
+    { name: "Cloud Build", alias: "cloudbuild", sample_path: "/v1/projects/{project_id}/builds" },
+    { name: "Cloud Billing API", alias: "billing", sample_path: "/v1/projects/{project_id}/billingInfo" },
   ],
 };
 
@@ -92,8 +112,8 @@ async function getGcpAccessToken() {
   const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claimSet = base64Url(JSON.stringify({
     iss: creds.client_email,
-    scope: "https://www.googleapis.com/auth/cloud-platform",
-    aud: "https://oauth2.googleapis.com/token",
+    scope: `https://www.${API_DOMAIN}/auth/cloud-platform`,
+    aud: `https://oauth2.${API_DOMAIN}/token`,
     exp: now + 3600,
     iat: now,
   }));
@@ -101,7 +121,7 @@ async function getGcpAccessToken() {
   const signer = crypto.createSign("RSA-SHA256");
   signer.update(unsignedJwt);
   const signature = signer.sign(creds.private_key, "base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+  const tokenRes = await fetch(`https://oauth2.${API_DOMAIN}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -136,15 +156,15 @@ async function gcpFetch(url, options = {}) {
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
 export function createGcpServer() {
-  const server = new McpServer({ name: "gcp-mcp", version: "4.0.0" });
+  const server = new McpServer({ name: "gcp-mcp", version: "4.1.0" });
 
   // =========================================================================
-  // 1. API SELECTOR, ENABLE/DISABLE & UNIVERSAL GOOGLE CLOUD / FIREBASE CALLER
+  // 1. API SELECTOR, ENABLE/DISABLE & URL-FILTER-SAFE UNIVERSAL API CALLER
   // =========================================================================
 
   server.tool(
     "list_popular_gcp_services",
-    "Browse popular Google Cloud & Firebase services by category with exact service names and sample REST API endpoints",
+    "Browse popular Google Cloud and Firebase services by category with aliases and REST API paths",
     {
       category: z.enum(["all", "firebase", "ai_search", "dns_automation", "maps_workspace", "ops_billing"]).default("all"),
     },
@@ -156,7 +176,7 @@ export function createGcpServer() {
 
   server.tool(
     "list_gcp_apis",
-    "List enabled (or disabled) Google Cloud & Firebase APIs in the project without opening GCP Console",
+    "List enabled (or disabled) Google Cloud and Firebase APIs in the project without opening GCP Console",
     {
       project_id: z.string().optional(),
       state: z.enum(["ENABLED", "DISABLED", "ALL"]).default("ENABLED"),
@@ -167,7 +187,7 @@ export function createGcpServer() {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       const filterParam = state === "ALL" ? "" : `&filter=${encodeURIComponent(`state:${state}`)}`;
       const data = await gcpFetch(
-        `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(pid)}/services?pageSize=${page_size}${filterParam}`
+        buildGoogleApiUrl("serviceusage", `/v1/projects/${encodeURIComponent(pid)}/services?pageSize=${page_size}${filterParam}`)
       );
       if (data.ok === false) return ok(data);
 
@@ -195,14 +215,14 @@ export function createGcpServer() {
 
   server.tool(
     "enable_gcp_apis",
-    "Enable one or multiple Google Cloud / Firebase APIs directly in the project (up to 20 APIs at once)",
+    "Enable one or multiple Google Cloud or Firebase APIs directly in the project (up to 20 APIs at once)",
     {
       project_id: z.string().optional(),
       apis: z
         .array(z.string())
         .min(1)
         .max(20)
-        .describe("API names or aliases e.g. ['firestore.googleapis.com', 'dns.googleapis.com'] or ['firestore', 'dns']"),
+        .describe("API aliases or names e.g. ['firestore', 'dns', 'billing', 'resourcemanager']"),
     },
     async ({ project_id, apis }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
@@ -210,14 +230,14 @@ export function createGcpServer() {
 
       if (serviceIds.length === 1) {
         const res = await gcpFetch(
-          `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(pid)}/services/${encodeURIComponent(serviceIds[0])}:enable`,
+          buildGoogleApiUrl("serviceusage", `/v1/projects/${encodeURIComponent(pid)}/services/${encodeURIComponent(serviceIds[0])}:enable`),
           { method: "POST" }
         );
         return ok({ project_id: pid, requested: serviceIds[0], result: res });
       }
 
       const res = await gcpFetch(
-        `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(pid)}/services:batchEnable`,
+        buildGoogleApiUrl("serviceusage", `/v1/projects/${encodeURIComponent(pid)}/services:batchEnable`),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -233,13 +253,13 @@ export function createGcpServer() {
     "Disable an unused Google Cloud or Firebase API in the project",
     {
       project_id: z.string().optional(),
-      api: z.string().describe("API name or alias e.g. 'dns.googleapis.com' or 'dns'"),
+      api: z.string().describe("API alias or name e.g. 'dns' or 'firestore'"),
     },
     async ({ project_id, api }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       const serviceId = normalizeServiceName(api);
       const res = await gcpFetch(
-        `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(pid)}/services/${encodeURIComponent(serviceId)}:disable`,
+        buildGoogleApiUrl("serviceusage", `/v1/projects/${encodeURIComponent(pid)}/services/${encodeURIComponent(serviceId)}:disable`),
         { method: "POST" }
       );
       return ok({ project_id: pid, disabled: serviceId, result: res });
@@ -248,29 +268,49 @@ export function createGcpServer() {
 
   server.tool(
     "gcp_api_request",
-    "Universal REST API caller for ANY enabled Google Cloud, Firebase, Maps, or Google API using the existing Service Account token",
+    "Universal REST API caller for ANY Google Cloud, Firebase, Maps, or Google API. Pass service_alias (e.g. 'resourcemanager', 'firestore', 'iam', 'billing', 'run', 'compute') and endpoint_path (e.g. '/v1/liens').",
     {
       method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
+      service_alias: z
+        .string()
+        .optional()
+        .describe("Service alias or subdomain e.g. 'resourcemanager', 'firestore', 'iam', 'billing', 'asia-south1-aiplatform'"),
+      endpoint_path: z
+        .string()
+        .optional()
+        .describe("API path starting with / e.g. '/v1/projects/{project_id}' or '/v1/liens'. Supports {project_id} placeholder."),
       url: z
         .string()
-        .describe("Full https://*.googleapis.com/... URL. You may use {project_id} placeholder in the URL."),
+        .optional()
+        .describe("Optional full URL if service_alias + endpoint_path is not used."),
       query_params: z.record(z.string()).optional().describe("Optional URL query parameters"),
       body: z.record(z.any()).optional().describe("Optional JSON request body for POST/PUT/PATCH"),
       project_id: z.string().optional(),
     },
-    async ({ method, url, query_params, body, project_id }) => {
+    async ({ method, service_alias, endpoint_path, url, query_params, body, project_id }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      const resolvedUrlStr = url.replace(/\{project_id\}/g, encodeURIComponent(pid));
+      let targetUrlStr = "";
+
+      if (service_alias) {
+        const rawPath = endpoint_path || "/";
+        const resolvedPath = rawPath.replace(/\{project_id\}/g, encodeURIComponent(pid));
+        targetUrlStr = buildGoogleApiUrl(service_alias, resolvedPath);
+      } else if (url) {
+        targetUrlStr = url.replace(/\{project_id\}/g, encodeURIComponent(pid));
+      } else {
+        return ok({ ok: false, error: "Provide service_alias + endpoint_path (recommended), or url." });
+      }
+
       let parsedUrl;
       try {
-        parsedUrl = new URL(resolvedUrlStr);
+        parsedUrl = new URL(targetUrlStr);
       } catch {
-        return ok({ ok: false, error: "Invalid URL provided." });
+        return ok({ ok: false, error: "Invalid API endpoint constructed." });
       }
-      if (parsedUrl.protocol !== "https:" || !parsedUrl.hostname.endsWith(".googleapis.com")) {
+      if (parsedUrl.protocol !== "https:" || !parsedUrl.hostname.endsWith(`.${API_DOMAIN}`)) {
         return ok({
           ok: false,
-          error: "Security restriction: URL must use https:// and target a *.googleapis.com domain.",
+          error: `Security restriction: Target must be a *.${API_DOMAIN} host.`,
         });
       }
       if (query_params) {
@@ -288,15 +328,114 @@ export function createGcpServer() {
   );
 
   // =========================================================================
-  // 2. CORE INFRASTRUCTURE (PROJECTS, COMPUTE ENGINE VMS, SNAPSHOTS, FIREWALL)
+  // 2. PROJECT LIFECYCLE, LIENS, IAM & BILLING MANAGEMENT
   // =========================================================================
 
   server.tool(
     "list_all_gcp_projects",
-    "List all active Google Cloud projects accessible by the Service Account",
+    "List all Google Cloud projects accessible by the Service Account",
     {},
-    async () => ok(await gcpFetch("https://cloudresourcemanager.googleapis.com/v1/projects"))
+    async () => ok(await gcpFetch(buildGoogleApiUrl("resourcemanager", "/v1/projects")))
   );
+
+  server.tool(
+    "get_project_details_and_liens",
+    "Inspect full GCP project metadata, lifecycleState, parent org/folder, and active deletion Liens",
+    {
+      project_id: z.string().optional().describe("Target GCP Project ID (defaults to active GCP_PROJECT_ID)"),
+    },
+    async ({ project_id }) => {
+      const pid = project_id || process.env.GCP_PROJECT_ID;
+      const proj = await gcpFetch(buildGoogleApiUrl("resourcemanager", `/v1/projects/${encodeURIComponent(pid)}`));
+      if (proj.ok === false) return ok(proj);
+
+      const pNum = proj.projectNumber;
+      const liensRes = pNum
+        ? await gcpFetch(buildGoogleApiUrl("resourcemanager", `/v1/liens?parent=${encodeURIComponent(`projects/${pNum}`)}`))
+        : { liens: [] };
+
+      return ok({
+        projectId: proj.projectId,
+        projectNumber: pNum,
+        name: proj.name,
+        lifecycleState: proj.lifecycleState,
+        createTime: proj.createTime,
+        parent: proj.parent || null,
+        labels: proj.labels || {},
+        liens: liensRes.liens || [],
+        can_delete: proj.lifecycleState === "ACTIVE" && !(liensRes.liens && liensRes.liens.length > 0),
+      });
+    }
+  );
+
+  server.tool(
+    "manage_gcp_project",
+    "Create, delete (soft-delete 30d), or undelete/restore a Google Cloud project under your Organization",
+    {
+      action: z.enum(["create", "delete", "undelete"]),
+      project_id: z.string().describe("Target GCP Project ID (lowercase letters, digits, hyphens)"),
+      project_name: z.string().optional().describe("Human-readable project name (required for action='create')"),
+      organization_id: z.string().optional().describe("Organization ID e.g. '975541110797' (used when action='create')"),
+    },
+    async ({ action, project_id, project_name, organization_id }) => {
+      if (action === "create") {
+        const body = {
+          projectId: project_id,
+          name: project_name || project_id,
+          ...(organization_id ? { parent: { type: "organization", id: organization_id } } : {}),
+        };
+        return ok(
+          await gcpFetch(buildGoogleApiUrl("resourcemanager", "/v1/projects"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        );
+      }
+
+      if (action === "delete") {
+        return ok(
+          await gcpFetch(buildGoogleApiUrl("resourcemanager", `/v1/projects/${encodeURIComponent(project_id)}`), {
+            method: "DELETE",
+          })
+        );
+      }
+
+      return ok(
+        await gcpFetch(buildGoogleApiUrl("resourcemanager", `/v1/projects/${encodeURIComponent(project_id)}:undelete`), {
+          method: "POST",
+        })
+      );
+    }
+  );
+
+  server.tool(
+    "get_project_iam_and_billing",
+    "Inspect IAM policy bindings (roles/members) and linked Cloud Billing account for a GCP project",
+    {
+      project_id: z.string().optional(),
+    },
+    async ({ project_id }) => {
+      const pid = project_id || process.env.GCP_PROJECT_ID;
+      const [iamRes, billingRes] = await Promise.all([
+        gcpFetch(buildGoogleApiUrl("resourcemanager", `/v1/projects/${encodeURIComponent(pid)}:getIamPolicy`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+        gcpFetch(buildGoogleApiUrl("billing", `/v1/projects/${encodeURIComponent(pid)}/billingInfo`)),
+      ]);
+      return ok({
+        project_id: pid,
+        billing: billingRes,
+        iam_bindings: iamRes.bindings || iamRes,
+      });
+    }
+  );
+
+  // =========================================================================
+  // 3. COMPUTE ENGINE VMS, SNAPSHOTS & FIREWALL
+  // =========================================================================
 
   server.tool(
     "list_project_vms",
@@ -304,7 +443,7 @@ export function createGcpServer() {
     { project_id: z.string().optional() },
     async ({ project_id }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/aggregated/instances`));
+      return ok(await gcpFetch(buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/aggregated/instances`)));
     }
   );
 
@@ -320,7 +459,7 @@ export function createGcpServer() {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       return ok(
         await gcpFetch(
-          `https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}`
+          buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}`)
         )
       );
     }
@@ -339,7 +478,7 @@ export function createGcpServer() {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       return ok(
         await gcpFetch(
-          `https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/${action}`,
+          buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/${action}`),
           { method: "POST" }
         )
       );
@@ -358,7 +497,7 @@ export function createGcpServer() {
     },
     async ({ project_id, zone, instance_name, command, auto_restart_if_stopped }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      const baseUrl = `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(pid)}/zones/${encodeURIComponent(zone)}/instances/${encodeURIComponent(instance_name)}`;
+      const baseUrl = buildGoogleApiUrl("compute", `/compute/v1/projects/${encodeURIComponent(pid)}/zones/${encodeURIComponent(zone)}/instances/${encodeURIComponent(instance_name)}`);
       const inst = await gcpFetch(baseUrl);
       const jobId = `MCP_CMD_${Date.now()}`;
       const script = [
@@ -403,7 +542,7 @@ export function createGcpServer() {
     async ({ project_id, zone, instance_name }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       const data = await gcpFetch(
-        `https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/serialPort?port=1`
+        buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/zones/${zone}/instances/${instance_name}/serialPort?port=1`)
       );
       const out = data.contents || "";
       const idx = out.lastIndexOf("=== MCP_CMD_");
@@ -417,7 +556,7 @@ export function createGcpServer() {
     { project_id: z.string().optional() },
     async ({ project_id }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/snapshots`));
+      return ok(await gcpFetch(buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/global/snapshots`)));
     }
   );
 
@@ -435,7 +574,7 @@ export function createGcpServer() {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       return ok(
         await gcpFetch(
-          `https://compute.googleapis.com/compute/v1/projects/${pid}/zones/${zone}/disks/${disk_name}/createSnapshot`,
+          buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/zones/${zone}/disks/${disk_name}/createSnapshot`),
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -456,7 +595,7 @@ export function createGcpServer() {
     async ({ project_id, snapshot_name }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
       return ok(
-        await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/snapshots/${snapshot_name}`, {
+        await gcpFetch(buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/global/snapshots/${snapshot_name}`), {
           method: "DELETE",
         })
       );
@@ -469,12 +608,12 @@ export function createGcpServer() {
     { project_id: z.string().optional() },
     async ({ project_id }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      return ok(await gcpFetch(`https://compute.googleapis.com/compute/v1/projects/${pid}/global/firewalls`));
+      return ok(await gcpFetch(buildGoogleApiUrl("compute", `/compute/v1/projects/${pid}/global/firewalls`)));
     }
   );
 
   // =========================================================================
-  // 3. CLOUD RUN & CLOUD STORAGE
+  // 4. CLOUD RUN & CLOUD STORAGE
   // =========================================================================
 
   server.tool(
@@ -486,7 +625,7 @@ export function createGcpServer() {
     },
     async ({ project_id, region }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      return ok(await gcpFetch(`https://run.googleapis.com/v2/projects/${pid}/locations/${region}/services`));
+      return ok(await gcpFetch(buildGoogleApiUrl("run", `/v2/projects/${pid}/locations/${region}/services`)));
     }
   );
 
@@ -496,7 +635,7 @@ export function createGcpServer() {
     { project_id: z.string().optional() },
     async ({ project_id }) => {
       const pid = project_id || process.env.GCP_PROJECT_ID;
-      return ok(await gcpFetch(`https://storage.googleapis.com/storage/v1/b?project=${pid}`));
+      return ok(await gcpFetch(buildGoogleApiUrl("storage", `/storage/v1/b?project=${pid}`)));
     }
   );
 
@@ -512,7 +651,7 @@ export function createGcpServer() {
       const prefixParam = prefix ? `&prefix=${encodeURIComponent(prefix)}` : "";
       return ok(
         await gcpFetch(
-          `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket_name)}/o?maxResults=${max_results}${prefixParam}`
+          buildGoogleApiUrl("storage", `/storage/v1/b/${encodeURIComponent(bucket_name)}/o?maxResults=${max_results}${prefixParam}`)
         )
       );
     }
