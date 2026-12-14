@@ -65,6 +65,28 @@ function extractVideoId(input) {
   return null;
 }
 
+function formatDateUTC(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function getPastDateUTC(daysAgo) {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - daysAgo);
+  return formatDateUTC(d);
+}
+
+function parseAnalyticsRows(report) {
+  if (!report || report.error || !Array.isArray(report.columnHeaders)) return [];
+  const headers = report.columnHeaders.map((h) => h.name);
+  return (report.rows || []).map((row) => {
+    const obj = {};
+    headers.forEach((h, i) => {
+      obj[h] = row[i];
+    });
+    return obj;
+  });
+}
+
 async function resolveChannelId(input) {
   const trimmed = input.trim().replace(/\/+$/, "");
   if (/^UC[A-Za-z0-9_-]{22}$/.test(trimmed)) return trimmed;
@@ -101,7 +123,7 @@ const ok = (data) => ({
 });
 
 export function createYoutubeServer() {
-  const server = new McpServer({ name: "youtube-mcp", version: "5.0.0" });
+  const server = new McpServer({ name: "youtube-mcp", version: "5.1.0" });
 
   // --- Channel Management, URL Resolver & Branding ---
   server.tool("get_my_channel", "Fetch authenticated YouTube channel details, branding, and stats", {}, async () =>
@@ -622,6 +644,313 @@ export function createYoutubeServer() {
     const query = `/reports?ids=channel==MINE&filters=video==${vid}&startDate=${start_date}&endDate=${end_date}&metrics=${encodeURIComponent(metrics)}`;
     return ok(await ytFetch(query, {}, true, YT_ANALYTICS_BASE));
   });
+
+  // --- Monetization & Deep Analytics Suite ---
+  server.tool(
+    "check_monetization_progress",
+    "Check live YouTube Partner Program (YPP) monetization eligibility progress (subscribers, 90-day Shorts engaged views, and 365-day long-form watch hours)",
+    {},
+    async () => {
+      const endDate = formatDateUTC(new Date());
+      const start90 = getPastDateUTC(90);
+      const start365 = getPastDateUTC(365);
+
+      const [chData, shortsPrimary, vodReport] = await Promise.all([
+        ytFetch("/channels?part=snippet,statistics,status&mine=true"),
+        ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start90}&endDate=${endDate}&metrics=views,engagedViews,estimatedMinutesWatched,subscribersGained&filters=creatorContentType==SHORTS`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        ),
+        ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start365}&endDate=${endDate}&metrics=views,estimatedMinutesWatched,averageViewDuration,subscribersGained&filters=creatorContentType==VIDEO_ON_DEMAND`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        ),
+      ]);
+
+      let shortsReport = shortsPrimary;
+      if (shortsReport?.error) {
+        shortsReport = await ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start90}&endDate=${endDate}&metrics=views,estimatedMinutesWatched,subscribersGained&filters=creatorContentType==SHORTS`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        );
+      }
+
+      const channel = chData?.items?.[0] || {};
+      const subs = Number(channel.statistics?.subscriberCount || 0);
+      const shortsRow = parseAnalyticsRows(shortsReport)[0] || {};
+      const vodRow = parseAnalyticsRows(vodReport)[0] || {};
+
+      const shortsViews = Number(shortsRow.views || 0);
+      const shortsEngagedViews = Number(shortsRow.engagedViews ?? shortsViews);
+      const vodMinutes = Number(vodRow.estimatedMinutesWatched || 0);
+      const vodWatchHours = Math.round((vodMinutes / 60) * 100) / 100;
+
+      const pct = (val, target) => Math.min(100, Number(((val / target) * 100).toFixed(2)));
+
+      return ok({
+        channel_id: channel.id || null,
+        channel_title: channel.snippet?.title?.trim() || "",
+        is_monetization_enabled: Boolean(channel.status?.isChannelMonetizationEnabled),
+        long_uploads_status: channel.status?.longUploadsStatus || "unknown",
+        windows: {
+          shorts_window: `${start90} to ${endDate} (90 days)`,
+          watch_hours_window: `${start365} to ${endDate} (365 days)`,
+        },
+        current_metrics: {
+          subscribers: subs,
+          shorts_90d_engaged_views: shortsEngagedViews,
+          shorts_90d_total_views: shortsViews,
+          longform_365d_watch_hours: vodWatchHours,
+          longform_365d_watch_minutes: vodMinutes,
+        },
+        expanded_ypp_500: {
+          subscribers: { current: subs, target: 500, remaining: Math.max(0, 500 - subs), percent: pct(subs, 500) },
+          shorts_90d_views: {
+            current: shortsEngagedViews,
+            target: 3000000,
+            remaining: Math.max(0, 3000000 - shortsEngagedViews),
+            percent: pct(shortsEngagedViews, 3000000),
+          },
+          watch_hours_365d: {
+            current: vodWatchHours,
+            target: 3000,
+            remaining: Math.max(0, Number((3000 - vodWatchHours).toFixed(2))),
+            percent: pct(vodWatchHours, 3000),
+          },
+        },
+        full_ypp_1000: {
+          subscribers: { current: subs, target: 1000, remaining: Math.max(0, 1000 - subs), percent: pct(subs, 1000) },
+          shorts_90d_views: {
+            current: shortsEngagedViews,
+            target: 10000000,
+            remaining: Math.max(0, 10000000 - shortsEngagedViews),
+            percent: pct(shortsEngagedViews, 10000000),
+          },
+          watch_hours_365d: {
+            current: vodWatchHours,
+            target: 4000,
+            remaining: Math.max(0, Number((4000 - vodWatchHours).toFixed(2))),
+            percent: pct(vodWatchHours, 4000),
+          },
+        },
+        note: "YouTube Studio Earn tab applies internal validity filters; these metrics reflect the closest official YouTube Analytics API counters.",
+      });
+    }
+  );
+
+  server.tool(
+    "get_daily_analytics_report",
+    "Fetch day-by-day YouTube channel analytics breakdown (views, engaged views, watch time, subscriber changes)",
+    {
+      start_date: z.string().optional().describe("Start date YYYY-MM-DD (defaults to 14 days ago)"),
+      end_date: z.string().optional().describe("End date YYYY-MM-DD (defaults to today)"),
+      content_type: z.enum(["ALL", "SHORTS", "VIDEO_ON_DEMAND"]).default("ALL"),
+    },
+    async ({ start_date, end_date, content_type }) => {
+      const start = start_date || getPastDateUTC(14);
+      const end = end_date || formatDateUTC(new Date());
+      const filterParam = content_type !== "ALL" ? `&filters=creatorContentType==${content_type}` : "";
+
+      let report = await ytFetch(
+        `/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&dimensions=day&sort=day&metrics=views,engagedViews,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost${filterParam}`,
+        {},
+        true,
+        YT_ANALYTICS_BASE
+      );
+      if (report?.error) {
+        report = await ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&dimensions=day&sort=day&metrics=views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost${filterParam}`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        );
+      }
+      if (report?.error) return ok(report);
+
+      const daily = parseAnalyticsRows(report);
+      return ok({ start_date: start, end_date: end, content_type, days_count: daily.length, daily });
+    }
+  );
+
+  server.tool(
+    "get_top_analytics_videos",
+    "Rank top performing videos or Shorts by engaged views, retention duration, watch time, or subscriber gain",
+    {
+      start_date: z.string().optional().describe("Start date YYYY-MM-DD (defaults to 28 days ago)"),
+      end_date: z.string().optional().describe("End date YYYY-MM-DD (defaults to today)"),
+      max_results: z.number().min(1).max(50).default(15),
+      sort_by: z
+        .enum(["engagedViews", "views", "estimatedMinutesWatched", "averageViewDuration", "subscribersGained"])
+        .default("engagedViews"),
+      content_type: z.enum(["ALL", "SHORTS", "VIDEO_ON_DEMAND"]).default("ALL"),
+    },
+    async ({ start_date, end_date, max_results, sort_by, content_type }) => {
+      const start = start_date || getPastDateUTC(28);
+      const end = end_date || formatDateUTC(new Date());
+      const filterParam = content_type !== "ALL" ? `&filters=creatorContentType==${content_type}` : "";
+
+      let report = await ytFetch(
+        `/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&dimensions=video&metrics=views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained&sort=-${sort_by}&maxResults=${max_results}${filterParam}`,
+        {},
+        true,
+        YT_ANALYTICS_BASE
+      );
+      if (report?.error) {
+        const fallbackSort = sort_by === "engagedViews" ? "views" : sort_by;
+        report = await ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&dimensions=video&metrics=views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained&sort=-${fallbackSort}&maxResults=${max_results}${filterParam}`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        );
+      }
+      if (report?.error) return ok(report);
+
+      const rows = parseAnalyticsRows(report);
+      const ids = rows.map((r) => r.video).filter(Boolean);
+      const metaMap = {};
+      if (ids.length > 0) {
+        const metaRes = await ytFetch(`/videos?part=snippet,contentDetails&id=${ids.join(",")}`);
+        for (const item of metaRes?.items || []) {
+          metaMap[item.id] = {
+            title: item.snippet?.title,
+            published_at: item.snippet?.publishedAt,
+            duration: item.contentDetails?.duration,
+          };
+        }
+      }
+
+      const videos = rows.map((r, idx) => ({
+        rank: idx + 1,
+        video_id: r.video,
+        title: metaMap[r.video]?.title || "",
+        published_at: metaMap[r.video]?.published_at || null,
+        duration: metaMap[r.video]?.duration || null,
+        ...r,
+      }));
+
+      return ok({ start_date: start, end_date: end, content_type, sort_by, videos });
+    }
+  );
+
+  server.tool(
+    "get_traffic_and_audience_sources",
+    "Break down where viewers discover your videos (Shorts Feed, Search, Browse) and subscriber vs non-subscriber share",
+    {
+      start_date: z.string().optional().describe("Start date YYYY-MM-DD (defaults to 28 days ago)"),
+      end_date: z.string().optional().describe("End date YYYY-MM-DD (defaults to today)"),
+      content_type: z.enum(["ALL", "SHORTS", "VIDEO_ON_DEMAND"]).default("ALL"),
+    },
+    async ({ start_date, end_date, content_type }) => {
+      const start = start_date || getPastDateUTC(28);
+      const end = end_date || formatDateUTC(new Date());
+      const filterParam = content_type !== "ALL" ? `&filters=creatorContentType==${content_type}` : "";
+
+      const [trafficReport, subReport] = await Promise.all([
+        ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&dimensions=insightTrafficSourceType&metrics=views,estimatedMinutesWatched&sort=-views${filterParam}`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        ),
+        ytFetch(
+          `/reports?ids=channel==MINE&startDate=${start}&endDate=${end}&dimensions=subscribedStatus&metrics=views,estimatedMinutesWatched&sort=-views${filterParam}`,
+          {},
+          true,
+          YT_ANALYTICS_BASE
+        ),
+      ]);
+
+      const trafficRows = parseAnalyticsRows(trafficReport);
+      const totalTrafficViews = trafficRows.reduce((sum, r) => sum + Number(r.views || 0), 0);
+      const traffic_sources = trafficRows.map((r) => ({
+        source: r.insightTrafficSourceType,
+        views: Number(r.views || 0),
+        watch_minutes: Number(r.estimatedMinutesWatched || 0),
+        share_percent: totalTrafficViews > 0 ? Number(((Number(r.views || 0) / totalTrafficViews) * 100).toFixed(2)) : 0,
+      }));
+
+      const subRows = parseAnalyticsRows(subReport);
+      const totalSubViews = subRows.reduce((sum, r) => sum + Number(r.views || 0), 0);
+      const audience_subscription_split = subRows.map((r) => ({
+        status: r.subscribedStatus,
+        views: Number(r.views || 0),
+        watch_minutes: Number(r.estimatedMinutesWatched || 0),
+        share_percent: totalSubViews > 0 ? Number(((Number(r.views || 0) / totalSubViews) * 100).toFixed(2)) : 0,
+      }));
+
+      return ok({ start_date: start, end_date: end, content_type, traffic_sources, audience_subscription_split });
+    }
+  );
+
+  server.tool(
+    "check_channel_standing",
+    "Check channel eligibility standing, long uploads status, linked status, and monetization flags",
+    {},
+    async () => {
+      const data = await ytFetch("/channels?part=snippet,statistics,status,contentDetails&mine=true");
+      const ch = data?.items?.[0];
+      if (!ch) return ok(data);
+      return ok({
+        channel_id: ch.id,
+        title: ch.snippet?.title?.trim() || "",
+        custom_url: ch.snippet?.customUrl || null,
+        country: ch.snippet?.country || null,
+        published_at: ch.snippet?.publishedAt || null,
+        privacy_status: ch.status?.privacyStatus || null,
+        is_linked: Boolean(ch.status?.isLinked),
+        long_uploads_status: ch.status?.longUploadsStatus || null,
+        made_for_kids: Boolean(ch.status?.madeForKids ?? ch.status?.selfDeclaredMadeForKids),
+        is_channel_monetization_enabled: Boolean(ch.status?.isChannelMonetizationEnabled),
+        statistics: ch.statistics || {},
+        uploads_playlist_id: ch.contentDetails?.relatedPlaylists?.uploads || null,
+      });
+    }
+  );
+
+  server.tool(
+    "bulk_get_video_stats",
+    "Fetch live views, likes, comments, duration, and status for multiple videos in a single batch call (or latest channel uploads automatically)",
+    {
+      video_ids: z.array(z.string()).max(50).optional().describe("Optional list of Video IDs or URLs (if omitted, fetches latest channel uploads)"),
+      max_results: z.number().min(1).max(50).default(25),
+    },
+    async ({ video_ids, max_results }) => {
+      let ids = [];
+      if (video_ids && video_ids.length > 0) {
+        ids = video_ids.map((v) => extractVideoId(v) || v.trim()).filter(Boolean);
+      } else {
+        const chData = await ytFetch("/channels?part=contentDetails&mine=true");
+        const uploadsId = chData?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+        if (!uploadsId) return ok({ error: "Could not locate channel uploads playlist.", details: chData });
+        const plData = await ytFetch(`/playlistItems?part=contentDetails&playlistId=${uploadsId}&maxResults=${max_results}`);
+        ids = (plData?.items || []).map((item) => item.contentDetails?.videoId).filter(Boolean);
+      }
+
+      if (ids.length === 0) return ok({ count: 0, videos: [] });
+
+      const vData = await ytFetch(`/videos?part=snippet,statistics,contentDetails,status&id=${ids.join(",")}`);
+      const videos = (vData?.items || []).map((v) => ({
+        video_id: v.id,
+        title: v.snippet?.title,
+        published_at: v.snippet?.publishedAt,
+        duration: v.contentDetails?.duration,
+        privacy_status: v.status?.privacyStatus,
+        views: Number(v.statistics?.viewCount || 0),
+        likes: Number(v.statistics?.likeCount || 0),
+        comments: Number(v.statistics?.commentCount || 0),
+        url: `https://youtube.com/watch?v=${v.id}`,
+      }));
+
+      return ok({ count: videos.length, videos });
+    }
+  );
 
   return server;
 }
