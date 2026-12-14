@@ -156,7 +156,7 @@ async function gcpFetch(url, options = {}) {
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
 export function createGcpServer() {
-  const server = new McpServer({ name: "gcp-mcp", version: "4.1.0" });
+  const server = new McpServer({ name: "gcp-mcp", version: "4.2.0" });
 
   // =========================================================================
   // 1. API SELECTOR, ENABLE/DISABLE & URL-FILTER-SAFE UNIVERSAL API CALLER
@@ -487,22 +487,65 @@ export function createGcpServer() {
 
   server.tool(
     "run_command_on_vm",
-    "Execute any Linux shell command inside a GCP VM without SSH",
+    "MANDATORY GUARDRAIL FOR ALL CLIENTS (ChatGPT, MCP, etc.): Before running any command on a VM, always state and confirm with the user: (1) Target GCP project_id, (2) Target VM instance_name and zone, (3) Exact command being executed, and (4) Clear reason why this command is needed on this specific VM. Never resets a running VM unless allow_reboot=true is explicitly passed.",
     {
-      project_id: z.string().optional(),
-      zone: z.string(),
-      instance_name: z.string(),
-      command: z.string(),
-      auto_restart_if_stopped: z.boolean().optional(),
+      project_id: z
+        .string()
+        .min(1)
+        .describe("REQUIRED: Target GCP Project ID under which this VM belongs (e.g. 'mcp-automation-hub-517218')"),
+      zone: z
+        .string()
+        .min(1)
+        .describe("REQUIRED: Compute Engine zone of the target VM (e.g. 'asia-south1-a')"),
+      instance_name: z
+        .string()
+        .min(1)
+        .describe("REQUIRED: Exact target VM instance name"),
+      command: z
+        .string()
+        .min(1)
+        .describe("REQUIRED: Linux shell command to execute on this specific VM"),
+      reason: z
+        .string()
+        .min(5)
+        .describe("REQUIRED: Clear reason why this command is being run on this specific VM under this project, and confirmation that user approval was obtained"),
+      allow_reboot: z
+        .boolean()
+        .default(false)
+        .describe("Safety guard: Defaults to false so running VMs are NOT unexpectedly reset/rebooted. Set to true only when explicitly approved."),
+      auto_restart_if_stopped: z
+        .boolean()
+        .optional()
+        .describe("Only boots a stopped VM if explicitly set to true"),
     },
-    async ({ project_id, zone, instance_name, command, auto_restart_if_stopped }) => {
-      const pid = project_id || process.env.GCP_PROJECT_ID;
+    async ({ project_id, zone, instance_name, command, reason, allow_reboot, auto_restart_if_stopped }) => {
+      const pid = project_id;
       const baseUrl = buildGoogleApiUrl("compute", `/compute/v1/projects/${encodeURIComponent(pid)}/zones/${encodeURIComponent(zone)}/instances/${encodeURIComponent(instance_name)}`);
       const inst = await gcpFetch(baseUrl);
+      if (inst.ok === false) {
+        return ok({
+          ok: false,
+          target: { project_id: pid, zone, instance_name },
+          reason,
+          error: inst.error || inst,
+        });
+      }
+
+      if (inst.status === "RUNNING" && !allow_reboot) {
+        return ok({
+          status: "reboot_blocked_for_safety",
+          target: { project_id: pid, zone, instance_name, vm_status: inst.status },
+          command,
+          reason,
+          message:
+            "VM is currently RUNNING and allow_reboot is false. Executing commands via startup-script requires a VM reset, which is blocked by default to avoid unintended downtime. Confirm project_id, instance_name, zone, command, and reason with the user, then pass allow_reboot=true if reboot is approved.",
+        });
+      }
+
       const jobId = `MCP_CMD_${Date.now()}`;
       const script = [
         "#!/bin/bash",
-        `echo "=== ${jobId}_START ===" > /dev/ttyS0`,
+        `echo "=== ${jobId}_START (project=${pid}, vm=${instance_name}, reason=${reason.replace(/"/g, "")}) ===" > /dev/ttyS0`,
         `${command} > /tmp/${jobId}.out 2>&1`,
         `EXIT_CODE=$?`,
         `cat /tmp/${jobId}.out > /dev/ttyS0`,
@@ -520,14 +563,29 @@ export function createGcpServer() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fingerprint: inst.metadata.fingerprint, items }),
       });
-      if (inst.status === "RUNNING") {
+
+      if (inst.status === "RUNNING" && allow_reboot) {
         await gcpFetch(`${baseUrl}/reset`, { method: "POST" });
-      } else if (auto_restart_if_stopped) {
+      } else if (inst.status !== "RUNNING" && auto_restart_if_stopped) {
         await gcpFetch(`${baseUrl}/start`, { method: "POST" });
       } else {
-        return ok({ status: "vm_stopped", note: "Pass auto_restart_if_stopped=true to boot and execute." });
+        return ok({
+          status: "vm_stopped",
+          target: { project_id: pid, zone, instance_name, vm_status: inst.status },
+          command,
+          reason,
+          note: "Pass auto_restart_if_stopped=true after user confirmation to boot and execute.",
+        });
       }
-      return ok({ status: "dispatched", job_id: jobId, note: "Wait ~20s and call get_vm_console_logs." });
+
+      return ok({
+        status: "dispatched",
+        target: { project_id: pid, zone, instance_name },
+        command,
+        reason,
+        job_id: jobId,
+        note: "Wait ~20s and call get_vm_console_logs.",
+      });
     }
   );
 
