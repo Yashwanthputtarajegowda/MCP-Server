@@ -8,7 +8,6 @@ import { createYoutubeServer } from "./servers/youtube.js";
 import { createTelegramServer } from "./servers/telegram.js";
 import { createWhatsappServer } from "./servers/whatsapp.js";
 import { createGithubServer } from "./servers/github.js";
-import { createZohoServer } from "./servers/zoho.js";
 import { createGcpServer } from "./servers/gcp.js";
 
 dotenv.config();
@@ -87,7 +86,6 @@ app.get("/", (req, res) => {
       telegram: "/mcp/telegram",
       whatsapp: "/mcp/whatsapp",
       github: "/mcp/github",
-      zoho: "/mcp/zoho",
       gcp: "/mcp/gcp",
     },
   });
@@ -99,7 +97,6 @@ mountMcpRoute("/mcp/youtube", createYoutubeServer);
 mountMcpRoute("/mcp/telegram", createTelegramServer);
 mountMcpRoute("/mcp/whatsapp", createWhatsappServer);
 mountMcpRoute("/mcp/github", createGithubServer);
-mountMcpRoute("/mcp/zoho", createZohoServer);
 mountMcpRoute("/mcp/gcp", createGcpServer);
 
 app.listen(PORT, () => {
