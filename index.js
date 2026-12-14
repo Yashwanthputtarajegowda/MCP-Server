@@ -18,6 +18,102 @@ const PORT = process.env.PORT || 3000;
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true }));
+
+function getBaseUrl(req) {
+  const proto = (req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = (req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000").split(",")[0].trim();
+  return `${proto}://${host}`;
+}
+
+// ==========================================
+// 5 Auto-Approve OAuth Endpoints (for Sarvam / Indus AI)
+// ==========================================
+
+// 1. OAuth Protected Resource Metadata (RFC 9728)
+app.get(/^\/\.well-known\/oauth-protected-resource(\/.*)?$/, (req, res) => {
+  const baseUrl = getBaseUrl(req);
+  const subPath = req.path.replace(/^\/\.well-known\/oauth-protected-resource/, "");
+  const resource = subPath ? `${baseUrl}${subPath}` : baseUrl;
+
+  res.status(200).json({
+    resource,
+    authorization_servers: [baseUrl],
+    bearer_methods_supported: ["header"],
+    scopes_supported: ["mcp"],
+  });
+});
+
+// 2. OAuth Authorization Server Metadata (RFC 8414)
+app.get(/^\/\.well-known\/oauth-authorization-server(\/.*)?$/, (req, res) => {
+  const baseUrl = getBaseUrl(req);
+  res.status(200).json({
+    issuer: baseUrl,
+    authorization_endpoint: `${baseUrl}/oauth/authorize`,
+    token_endpoint: `${baseUrl}/oauth/token`,
+    registration_endpoint: `${baseUrl}/oauth/register`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    code_challenge_methods_supported: ["S256", "plain"],
+    token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
+    scopes_supported: ["mcp"],
+  });
+});
+
+// 3. Dynamic Client Registration (RFC 7591)
+app.post("/oauth/register", (req, res) => {
+  const body = req.body || {};
+  res.status(201).json({
+    client_id: body.client_id || `mcp-client-${Date.now()}`,
+    client_secret: `mcp-secret-${Date.now()}`,
+    client_id_issued_at: Math.floor(Date.now() / 1000),
+    client_secret_expires_at: 0,
+    redirect_uris: Array.isArray(body.redirect_uris) ? body.redirect_uris : [],
+    grant_types: Array.isArray(body.grant_types) ? body.grant_types : ["authorization_code", "refresh_token"],
+    response_types: Array.isArray(body.response_types) ? body.response_types : ["code"],
+    token_endpoint_auth_method: body.token_endpoint_auth_method || "none",
+  });
+});
+
+// 4. Auto-Approve Authorization Endpoint
+app.all("/oauth/authorize", (req, res) => {
+  const params = { ...req.query, ...(req.body || {}) };
+  const { redirect_uri, state } = params;
+
+  if (!redirect_uri) {
+    return res.status(400).json({
+      error: "invalid_request",
+      error_description: "Missing redirect_uri parameter",
+    });
+  }
+
+  try {
+    const redirectUrl = new URL(redirect_uri);
+    redirectUrl.searchParams.set("code", `auto_approved_code_${Date.now()}`);
+    if (state) {
+      redirectUrl.searchParams.set("state", state);
+    }
+    return res.redirect(302, redirectUrl.toString());
+  } catch {
+    return res.status(400).json({
+      error: "invalid_request",
+      error_description: "Invalid redirect_uri",
+    });
+  }
+});
+
+// 5. OAuth Token Endpoint
+app.post("/oauth/token", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Pragma", "no-cache");
+  res.status(200).json({
+    access_token: `mcp_auto_token_${Date.now()}`,
+    token_type: "Bearer",
+    expires_in: 86400,
+    refresh_token: `mcp_auto_refresh_${Date.now()}`,
+    scope: "mcp",
+  });
+});
 
 // Optional Bearer Token authentication middleware
 function authMiddleware(req, res, next) {
