@@ -11,7 +11,6 @@ import { createWhatsappServer } from "./servers/whatsapp.js";
 import { createGithubServer } from "./servers/github.js";
 import { createGcpServer } from "./servers/gcp.js";
 import { createGeminiServer } from "./servers/gemini.js";
-import { createBrowserServer } from "./servers/browser.js";
 
 dotenv.config();
 
@@ -206,7 +205,6 @@ app.get("/", (req, res) => {
       github: "/mcp/github",
       gcp: "/mcp/gcp",
       gemini: "/mcp/gemini",
-      browser: "/mcp/browser",
     },
   });
 });
@@ -219,7 +217,6 @@ mountMcpRoute("/mcp/whatsapp", createWhatsappServer);
 mountMcpRoute("/mcp/github", createGithubServer);
 mountMcpRoute("/mcp/gcp", createGcpServer);
 mountMcpRoute("/mcp/gemini", createGeminiServer);
-mountMcpRoute("/mcp/browser", createBrowserServer);
 
 app.listen(PORT, () => {
   console.log(`MCP Server running on port ${PORT}`);
