@@ -13,9 +13,7 @@ async function tgCall(method, payload = null) {
 
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 
-export function createTelegramServer() {
-  const server = new McpServer({ name: "telegram-mcp", version: "3.0.0" });
-
+function registerSharedTelegramTools(server) {
   // --- Bot Profile & Command Menu ---
   server.tool("get_bot_info", "Get authenticated Telegram bot username, ID, and capabilities", {}, async () =>
     ok(await tgCall("getMe"))
@@ -24,13 +22,6 @@ export function createTelegramServer() {
   server.tool("get_bot_commands", "List currently configured slash commands in the Telegram bot menu", {}, async () =>
     ok(await tgCall("getMyCommands"))
   );
-
-  server.tool("set_bot_commands", "Set the slash command menu (e.g. /start, /help) shown when users type /", {
-    commands: z.array(z.object({
-      command: z.string().describe("Command without slash e.g. start"),
-      description: z.string().describe("Short description of the command"),
-    })).min(1),
-  }, async ({ commands }) => ok(await tgCall("setMyCommands", { commands })));
 
   server.tool("set_bot_name", "Update the Telegram bot display name", {
     name: z.string(),
@@ -127,7 +118,7 @@ export function createTelegramServer() {
     message_id: z.number(),
   }, async (args) => ok(await tgCall("copyMessage", args)));
 
-  // --- Media, Albums, Files, Location & Polls ---
+  // --- Media, Files, Location & Polls ---
   server.tool("send_photo", "Send a photo via public HTTPS URL", {
     chat_id: z.string(),
     photo_url: z.string().url(),
@@ -139,22 +130,6 @@ export function createTelegramServer() {
     video_url: z.string().url(),
     caption: z.string().optional(),
   }, async ({ chat_id, video_url, caption }) => ok(await tgCall("sendVideo", { chat_id, video: video_url, caption })));
-
-  server.tool("send_media_group", "Send an album of 2 to 10 photos/videos together in one message", {
-    chat_id: z.string(),
-    items: z.array(z.object({
-      type: z.enum(["photo", "video"]).default("photo"),
-      media_url: z.string().url(),
-      caption: z.string().optional(),
-    })).min(2).max(10),
-  }, async ({ chat_id, items }) => ok(await tgCall("sendMediaGroup", {
-    chat_id,
-    media: items.map((it) => ({
-      type: it.type,
-      media: it.media_url,
-      ...(it.caption ? { caption: it.caption } : {}),
-    })),
-  })));
 
   server.tool("send_audio", "Send an audio file (MP3/M4A) via public HTTPS URL", {
     chat_id: z.string(),
@@ -289,6 +264,81 @@ export function createTelegramServer() {
     chat_id: z.string(),
     invite_link: z.string(),
   }, async (args) => ok(await tgCall("revokeChatInviteLink", args)));
+}
+
+export function createTelegramServer() {
+  const server = new McpServer({ name: "telegram-mcp", version: "3.0.0" });
+
+  registerSharedTelegramTools(server);
+
+  server.tool("set_bot_commands", "Set the slash command menu (e.g. /start, /help) shown when users type /", {
+    commands: z.array(z.object({
+      command: z.string().describe("Command without slash e.g. start"),
+      description: z.string().describe("Short description of the command"),
+    })).min(1),
+  }, async ({ commands }) => ok(await tgCall("setMyCommands", { commands })));
+
+  server.tool("send_media_group", "Send an album of 2 to 10 photos/videos together in one message", {
+    chat_id: z.string(),
+    items: z.array(z.object({
+      type: z.enum(["photo", "video"]).default("photo"),
+      media_url: z.string().url(),
+      caption: z.string().optional(),
+    })).min(2).max(10),
+  }, async ({ chat_id, items }) => ok(await tgCall("sendMediaGroup", {
+    chat_id,
+    media: items.map((it) => ({
+      type: it.type,
+      media: it.media_url,
+      ...(it.caption ? { caption: it.caption } : {}),
+    })),
+  })));
+
+  return server;
+}
+
+export function createSarvamTelegramServer() {
+  const server = new McpServer({ name: "telegram-mcp-sarvam", version: "3.0.0" });
+
+  registerSharedTelegramTools(server);
+
+  server.tool("set_bot_commands", "Set the slash command menu (e.g. /start, /help) shown when users type /", {
+    commands_json: z.string().describe("JSON array of command objects, e.g. [{\"command\":\"start\",\"description\":\"Start bot\"}]"),
+  }, async ({ commands_json }) => {
+    let commands;
+    try {
+      commands = JSON.parse(commands_json);
+    } catch {
+      throw new Error("Invalid commands_json: must be a valid JSON array.");
+    }
+    if (!Array.isArray(commands) || commands.length === 0) {
+      throw new Error("commands_json must be a non-empty JSON array of {command, description} objects.");
+    }
+    return ok(await tgCall("setMyCommands", { commands }));
+  });
+
+  server.tool("send_media_group", "Send an album of 2 to 10 photos/videos together in one message", {
+    chat_id: z.string(),
+    items_json: z.string().describe("JSON array of 2 to 10 media items, e.g. [{\"type\":\"photo\",\"media_url\":\"https://...\",\"caption\":\"optional\"}]"),
+  }, async ({ chat_id, items_json }) => {
+    let items;
+    try {
+      items = JSON.parse(items_json);
+    } catch {
+      throw new Error("Invalid items_json: must be a valid JSON array.");
+    }
+    if (!Array.isArray(items) || items.length < 2 || items.length > 10) {
+      throw new Error("items_json must be a JSON array containing 2 to 10 media items.");
+    }
+    return ok(await tgCall("sendMediaGroup", {
+      chat_id,
+      media: items.map((it) => ({
+        type: it.type || "photo",
+        media: it.media_url,
+        ...(it.caption ? { caption: it.caption } : {}),
+      })),
+    }));
+  });
 
   return server;
 }
