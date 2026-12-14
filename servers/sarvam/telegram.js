@@ -100,10 +100,10 @@ export function createSarvamTelegramServer() {
     return ok(await tgCall("sendMessage", payload));
   });
 
-  server.tool("set_message_reaction", "Add an emoji reaction (e.g. 👍, ❤️, 🔥, 🎉) to a message", {
+  server.tool("set_message_reaction", "Add an emoji reaction (e.g. thumbs up, heart, fire) to a message", {
     chat_id: z.string(),
     message_id: z.number(),
-    emoji: z.string().default("👍"),
+    emoji: z.string().describe("Single emoji character to react with"),
     is_big: z.boolean().default(false),
   }, async ({ chat_id, message_id, emoji, is_big }) => ok(await tgCall("setMessageReaction", {
     chat_id,
