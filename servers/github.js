@@ -40,7 +40,7 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "3.0.0" });
+  const server = new McpServer({ name: "github-mcp", version: "4.0.0" });
 
   // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
@@ -67,6 +67,55 @@ export function createGithubServer() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, description, private: private_repo, auto_init }),
+  })));
+
+  server.tool("create_org_repo", "Create a new repository under a GitHub Organization", {
+    org: z.string(),
+    name: z.string(),
+    description: z.string().optional(),
+    private_repo: z.boolean().default(false),
+    auto_init: z.boolean().default(true),
+  }, async ({ org, name, description, private_repo, auto_init }) => ok(await ghFetch(`/orgs/${encodeURIComponent(org)}/repos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, description, private: private_repo, auto_init }),
+  })));
+
+  server.tool("delete_repo", "Permanently delete a GitHub repository (requires delete_repo scope)", {
+    owner: z.string(),
+    repo: z.string(),
+  }, async ({ owner, repo }) => {
+    await ghFetch(`/repos/${owner}/${repo}`, { method: "DELETE" });
+    return ok({ status: "deleted", repo: `${owner}/${repo}` });
+  });
+
+  server.tool("update_repo_settings", "Update repository description, visibility, homepage, or default branch", {
+    owner: z.string(),
+    repo: z.string(),
+    description: z.string().optional(),
+    homepage: z.string().optional(),
+    private_repo: z.boolean().optional(),
+    default_branch: z.string().optional(),
+  }, async ({ owner, repo, description, homepage, private_repo, default_branch }) => ok(await ghFetch(`/repos/${owner}/${repo}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...(description !== undefined ? { description } : {}),
+      ...(homepage !== undefined ? { homepage } : {}),
+      ...(private_repo !== undefined ? { private: private_repo } : {}),
+      ...(default_branch !== undefined ? { default_branch } : {}),
+    }),
+  })));
+
+  server.tool("add_collaborator", "Add or update a collaborator on a repository", {
+    owner: z.string(),
+    repo: z.string(),
+    username: z.string(),
+    permission: z.enum(["pull", "triage", "push", "maintain", "admin"]).default("push"),
+  }, async ({ owner, repo, username, permission }) => ok(await ghFetch(`/repos/${owner}/${repo}/collaborators/${encodeURIComponent(username)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ permission }),
   })));
 
   server.tool("list_branches", "List all branches in a repository", {
@@ -153,6 +202,51 @@ export function createGithubServer() {
     return ok({ status: "pushed", path, commit_sha: res.commit?.sha, url: res.content?.html_url });
   });
 
+  server.tool("push_multiple_files", "Atomically commit multiple files in a single commit using Git Data API", {
+    owner: z.string(),
+    repo: z.string(),
+    branch: z.string().default("main"),
+    message: z.string(),
+    files: z.array(z.object({
+      path: z.string(),
+      content: z.string(),
+    })).min(1).max(30),
+  }, async ({ owner, repo, branch, message, files }) => {
+    const refData = await ghFetch(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
+    const latestCommitSha = refData.object.sha;
+    const commitData = await ghFetch(`/repos/${owner}/${repo}/git/commits/${latestCommitSha}`);
+    const baseTreeSha = commitData.tree.sha;
+
+    const treeItems = await Promise.all(files.map(async (f) => {
+      const blob = await ghFetch(`/repos/${owner}/${repo}/git/blobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: f.content, encoding: "utf-8" }),
+      });
+      return { path: f.path, mode: "100644", type: "blob", sha: blob.sha };
+    }));
+
+    const newTree = await ghFetch(`/repos/${owner}/${repo}/git/trees`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_tree: baseTreeSha, tree: treeItems }),
+    });
+
+    const newCommit = await ghFetch(`/repos/${owner}/${repo}/git/commits`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, tree: newTree.sha, parents: [latestCommitSha] }),
+    });
+
+    await ghFetch(`/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sha: newCommit.sha }),
+    });
+
+    return ok({ status: "pushed_multi", branch, commit_sha: newCommit.sha, files_count: files.length });
+  });
+
   server.tool("delete_file", "Delete a file from a repository and commit", {
     owner: z.string(),
     repo: z.string(),
@@ -189,6 +283,29 @@ export function createGithubServer() {
     repo: z.string(),
     state: z.enum(["open", "closed", "all"]).default("open"),
   }, async ({ owner, repo, state }) => ok(await ghFetch(`/repos/${owner}/${repo}/pulls?state=${state}`)));
+
+  server.tool("get_pr_diff", "Get unified diff of a pull request for code review", {
+    owner: z.string(),
+    repo: z.string(),
+    pull_number: z.number(),
+  }, async ({ owner, repo, pull_number }) => {
+    const data = await ghFetch(`/repos/${owner}/${repo}/pulls/${pull_number}`, {
+      headers: { Accept: "application/vnd.github.v3.diff" },
+    });
+    return ok(data);
+  });
+
+  server.tool("review_pull_request", "Submit a code review on a pull request (APPROVE, REQUEST_CHANGES, or COMMENT)", {
+    owner: z.string(),
+    repo: z.string(),
+    pull_number: z.number(),
+    event: z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]).default("COMMENT"),
+    body: z.string(),
+  }, async ({ owner, repo, pull_number, event, body }) => ok(await ghFetch(`/repos/${owner}/${repo}/pulls/${pull_number}/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event, body }),
+  })));
 
   server.tool("create_pull_request", "Create a new pull request", {
     owner: z.string(),
@@ -259,6 +376,44 @@ export function createGithubServer() {
       });
     }
     return ok({ issue_number, commented: Boolean(comment), closed: close });
+  });
+
+  // --- Webhooks & Gists ---
+  server.tool("list_webhooks", "List webhooks configured on a repository", {
+    owner: z.string(),
+    repo: z.string(),
+  }, async ({ owner, repo }) => ok(await ghFetch(`/repos/${owner}/${repo}/hooks`)));
+
+  server.tool("create_webhook", "Create a webhook on a repository", {
+    owner: z.string(),
+    repo: z.string(),
+    webhook_url: z.string(),
+    events: z.array(z.string()).default(["push", "pull_request"]),
+    secret: z.string().optional(),
+  }, async ({ owner, repo, webhook_url, events, secret }) => ok(await ghFetch(`/repos/${owner}/${repo}/hooks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "web",
+      active: true,
+      events,
+      config: { url: webhook_url, content_type: "json", ...(secret ? { secret } : {}) },
+    }),
+  })));
+
+  server.tool("create_gist", "Create a GitHub Gist snippet", {
+    description: z.string().optional(),
+    public_gist: z.boolean().default(false),
+    files: z.record(z.string()),
+  }, async ({ description, public_gist, files }) => {
+    const formattedFiles = Object.fromEntries(
+      Object.entries(files).map(([name, content]) => [name, { content }])
+    );
+    return ok(await ghFetch("/gists", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ description, public: public_gist, files: formattedFiles }),
+    }));
   });
 
   // --- GitHub Actions, Secrets & Releases ---
