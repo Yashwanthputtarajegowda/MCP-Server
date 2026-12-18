@@ -14,25 +14,70 @@ function ghHeaders(extra = {}) {
   };
 }
 
-async function ghFetch(path, options = {}) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function ghFetch(path, options = {}, retries = 3) {
   if (!process.env.GITHUB_TOKEN) {
     throw new Error("Missing GITHUB_TOKEN in environment variables.");
   }
-  const res = await fetch(`${GH_BASE}${path}`, {
-    ...options,
-    headers: ghHeaders(options.headers || {}),
-  });
-  const text = await res.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : { status: res.status };
-  } catch {
-    data = { raw: text };
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const res = await fetch(`${GH_BASE}${path}`, {
+      ...options,
+      headers: ghHeaders(options.headers || {}),
+    });
+
+    const isRateLimited =
+      res.status === 429 ||
+      (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0");
+
+    if (isRateLimited && attempt < retries) {
+      const retryAfter = Number(res.headers.get("retry-after"));
+      const resetEpoch = Number(res.headers.get("x-ratelimit-reset"));
+      let waitMs = Math.min(2000 * Math.pow(2, attempt), 15000);
+      if (!Number.isNaN(retryAfter) && retryAfter > 0) {
+        waitMs = Math.min(retryAfter * 1000, 20000);
+      } else if (!Number.isNaN(resetEpoch) && resetEpoch > 0) {
+        const diff = resetEpoch * 1000 - Date.now();
+        if (diff > 0 && diff <= 20000) waitMs = diff + 500;
+      }
+      await sleep(waitMs);
+      continue;
+    }
+
+    const text = await res.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : { status: res.status };
+    } catch {
+      data = { raw: text };
+    }
+
+    if (!res.ok) {
+      const isSecondaryRateLimit =
+        (res.status === 403 || res.status === 429) &&
+        typeof data?.message === "string" &&
+        data.message.toLowerCase().includes("rate limit");
+
+      if (isSecondaryRateLimit && attempt < retries) {
+        await sleep(Math.min(3000 * Math.pow(2, attempt), 15000));
+        continue;
+      }
+      throw new Error(`GitHub API ${res.status}: ${JSON.stringify(data)}`);
+    }
+
+    return data;
   }
-  if (!res.ok) {
-    throw new Error(`GitHub API ${res.status}: ${JSON.stringify(data)}`);
+}
+
+async function runInBatches(items, batchSize, workerFn) {
+  const results = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const batch = items.slice(i, i + batchSize);
+    const batchResults = await Promise.all(batch.map(workerFn));
+    results.push(...batchResults);
   }
-  return data;
+  return results;
 }
 
 const ok = (data) => ({
@@ -40,7 +85,7 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "4.1.0" });
+  const server = new McpServer({ name: "github-mcp", version: "4.2.0" });
 
   // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
@@ -176,14 +221,14 @@ export function createGithubServer() {
     return ok({ path: data.path, sha: data.sha, content: decoded });
   });
 
-  server.tool("read_multiple_files", "Read decoded text content of multiple files in a single call", {
+  server.tool("read_multiple_files", "Read decoded text content of up to 100 files in batched parallel calls", {
     owner: z.string(),
     repo: z.string(),
-    paths: z.array(z.string()).min(1).max(25),
+    paths: z.array(z.string()).min(1).max(100),
     branch: z.string().optional(),
   }, async ({ owner, repo, paths, branch }) => {
     const q = branch ? `?ref=${encodeURIComponent(branch)}` : "";
-    const results = await Promise.all(paths.map(async (path) => {
+    const results = await runInBatches(paths, 15, async (path) => {
       try {
         const data = await ghFetch(`/repos/${owner}/${repo}/contents/${path}${q}`);
         const decoded = data.content ? Buffer.from(data.content, "base64").toString("utf-8") : JSON.stringify(data);
@@ -191,7 +236,7 @@ export function createGithubServer() {
       } catch (err) {
         return { path, error: err.message };
       }
-    }));
+    });
     return ok({ files: results, count: results.length });
   });
 
@@ -221,7 +266,7 @@ export function createGithubServer() {
     return ok({ status: "pushed", path, commit_sha: res.commit?.sha, url: res.content?.html_url });
   });
 
-  server.tool("push_multiple_files", "Atomically commit multiple files in a single commit using Git Data API", {
+  server.tool("push_multiple_files", "Atomically commit up to 100 files in a single commit using Git Data API with batched blob creation", {
     owner: z.string(),
     repo: z.string(),
     branch: z.string().default("main"),
@@ -229,21 +274,21 @@ export function createGithubServer() {
     files: z.array(z.object({
       path: z.string(),
       content: z.string(),
-    })).min(1).max(30),
+    })).min(1).max(100),
   }, async ({ owner, repo, branch, message, files }) => {
     const refData = await ghFetch(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
     const latestCommitSha = refData.object.sha;
     const commitData = await ghFetch(`/repos/${owner}/${repo}/git/commits/${latestCommitSha}`);
     const baseTreeSha = commitData.tree.sha;
 
-    const treeItems = await Promise.all(files.map(async (f) => {
+    const treeItems = await runInBatches(files, 15, async (f) => {
       const blob = await ghFetch(`/repos/${owner}/${repo}/git/blobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: f.content, encoding: "utf-8" }),
       });
       return { path: f.path, mode: "100644", type: "blob", sha: blob.sha };
-    }));
+    });
 
     const newTree = await ghFetch(`/repos/${owner}/${repo}/git/trees`, {
       method: "POST",
