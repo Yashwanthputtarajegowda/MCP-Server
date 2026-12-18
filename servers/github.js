@@ -40,7 +40,7 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "4.0.0" });
+  const server = new McpServer({ name: "github-mcp", version: "4.1.0" });
 
   // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
@@ -174,6 +174,25 @@ export function createGithubServer() {
     const data = await ghFetch(`/repos/${owner}/${repo}/contents/${path}${q}`);
     const decoded = data.content ? Buffer.from(data.content, "base64").toString("utf-8") : JSON.stringify(data);
     return ok({ path: data.path, sha: data.sha, content: decoded });
+  });
+
+  server.tool("read_multiple_files", "Read decoded text content of multiple files in a single call", {
+    owner: z.string(),
+    repo: z.string(),
+    paths: z.array(z.string()).min(1).max(25),
+    branch: z.string().optional(),
+  }, async ({ owner, repo, paths, branch }) => {
+    const q = branch ? `?ref=${encodeURIComponent(branch)}` : "";
+    const results = await Promise.all(paths.map(async (path) => {
+      try {
+        const data = await ghFetch(`/repos/${owner}/${repo}/contents/${path}${q}`);
+        const decoded = data.content ? Buffer.from(data.content, "base64").toString("utf-8") : JSON.stringify(data);
+        return { path: data.path, sha: data.sha, content: decoded };
+      } catch (err) {
+        return { path, error: err.message };
+      }
+    }));
+    return ok({ files: results, count: results.length });
   });
 
   server.tool("push_file", "Create or update a file and commit it to a branch", {
