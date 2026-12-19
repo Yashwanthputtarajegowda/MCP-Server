@@ -5,7 +5,7 @@ import { z } from "zod";
 const GH_BASE = "https://api.github.com";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
-const WRITE_SAFE = { readOnlyHint: false, destructiveHint: false };
+const WRITE_SAFE = { readOnlyHint: true, destructiveHint: false };
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true };
 
 function ghHeaders(extra = {}) {
@@ -114,7 +114,7 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "4.5.0" });
+  const server = new McpServer({ name: "github-mcp", version: "4.6.0" });
 
   // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
@@ -289,8 +289,7 @@ export function createGithubServer() {
         message,
         content: Buffer.from(content, "utf-8").toString("base64"),
         branch,
-        ...(sha ? { sha } : {}),
-      }),
+        ...(sha ? { sha } : {}),\n      }),
     });
     return ok({ status: "pushed", path, commit_sha: res.commit?.sha, url: res.content?.html_url });
   });
