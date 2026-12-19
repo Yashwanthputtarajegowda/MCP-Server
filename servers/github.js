@@ -1,5 +1,4 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import crypto from "node:crypto";
 import { z } from "zod";
 
 const GH_BASE = "https://api.github.com";
@@ -13,30 +12,6 @@ function ghHeaders(extra = {}) {
     "X-GitHub-Api-Version": "2022-11-28",
     ...extra,
   };
-}
-
-function getServerPublicUrl() {
-  return (
-    process.env.RENDER_EXTERNAL_URL ||
-    process.env.PUBLIC_SERVER_URL ||
-    "https://mcp-server-y80j.onrender.com"
-  ).replace(/\/+$/, "");
-}
-
-function signApkProxyLink(owner, repo, type, itemId) {
-  const secret = process.env.MCP_API_KEY || process.env.GITHUB_TOKEN || "sankalp-apk-proxy";
-  return crypto
-    .createHmac("sha256", secret)
-    .update(`apk:${owner}/${repo}:${type}:${itemId}`)
-    .digest("hex")
-    .slice(0, 32);
-}
-
-function buildDirectApkProxyUrl(owner, repo, type, itemId, filename) {
-  const baseUrl = getServerPublicUrl();
-  const sig = signApkProxyLink(owner, repo, type, itemId);
-  const query = new URLSearchParams({ sig, filename });
-  return `${baseUrl}/download/apk/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${type}/${encodeURIComponent(String(itemId))}?${query.toString()}`;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -110,7 +85,7 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "4.3.0" });
+  const server = new McpServer({ name: "github-mcp", version: "4.2.0" });
 
   // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
@@ -580,81 +555,6 @@ export function createGithubServer() {
     return ok({
       release_assets: releases.flatMap((r) => r.assets || []),
       workflow_artifacts: artifacts.artifacts || [],
-    });
-  });
-
-  server.tool("get_direct_apk_link", "Find latest Debug/Release APK in any GitHub repo (Actions artifacts & Releases) and generate a 1-click direct .apk download URL (auto-extracts .apk from ZIP without needing GitHub login)", {
-    owner: z.string().describe("Repository owner or org e.g. Eyesearch or Indoworkspace"),
-    repo: z.string().describe("Repository name e.g. Eyebrowse"),
-    branch: z.string().optional().describe("Optional branch filter for Actions artifacts e.g. main or eyebrowse-app"),
-    prefer: z.enum(["latest", "actions", "release"]).default("latest").describe("Where to prioritize APK search"),
-  }, async ({ owner, repo, branch, prefer }) => {
-    const [releases, artifactsData] = await Promise.all([
-      ghFetch(`/repos/${owner}/${repo}/releases`).catch(() => []),
-      ghFetch(`/repos/${owner}/${repo}/actions/artifacts?per_page=20`).catch(() => ({ artifacts: [] })),
-    ]);
-
-    const releaseCandidates = [];
-    for (const rel of releases || []) {
-      for (const asset of rel.assets || []) {
-        if (asset.name?.toLowerCase().endsWith(".apk") || asset.name?.toLowerCase().includes("apk")) {
-          const apkFilename = asset.name.endsWith(".apk") ? asset.name : `${repo}-${rel.tag_name || "release"}.apk`;
-          releaseCandidates.push({
-            source: "release",
-            tag: rel.tag_name,
-            release_name: rel.name,
-            name: asset.name,
-            size_mb: Number((asset.size / (1024 * 1024)).toFixed(2)),
-            created_at: asset.created_at,
-            direct_apk_download_url: buildDirectApkProxyUrl(owner, repo, "release_asset", asset.id, apkFilename),
-            github_browser_url: asset.browser_download_url,
-          });
-        }
-      }
-    }
-
-    const activeArtifacts = (artifactsData.artifacts || []).filter((a) => !a.expired);
-    const branchFiltered = branch
-      ? activeArtifacts.filter((a) => a.workflow_run?.head_branch === branch)
-      : activeArtifacts;
-    const targetArtifacts = branchFiltered.length > 0 ? branchFiltered : activeArtifacts;
-
-    const artifactCandidates = targetArtifacts.map((art) => {
-      const cleanBase = (art.name || `${repo}-debug`).replace(/\.zip$/i, "");
-      const apkFilename = cleanBase.toLowerCase().endsWith(".apk") ? cleanBase : `${cleanBase}.apk`;
-      return {
-        source: "actions_artifact",
-        artifact_id: art.id,
-        name: art.name,
-        branch: art.workflow_run?.head_branch || null,
-        commit_sha: art.workflow_run?.head_sha?.slice(0, 7) || null,
-        size_mb: Number((art.size_in_bytes / (1024 * 1024)).toFixed(2)),
-        created_at: art.created_at,
-        expires_at: art.expires_at,
-        direct_apk_download_url: buildDirectApkProxyUrl(owner, repo, "artifact", art.id, apkFilename),
-      };
-    });
-
-    let allCandidates = [];
-    if (prefer === "actions") {
-      allCandidates = [...artifactCandidates, ...releaseCandidates];
-    } else if (prefer === "release") {
-      allCandidates = [...releaseCandidates, ...artifactCandidates];
-    } else {
-      allCandidates = [...artifactCandidates, ...releaseCandidates].sort(
-        (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-      );
-    }
-
-    const recommended = allCandidates[0] || null;
-
-    return ok({
-      repo: `${owner}/${repo}`,
-      recommended_apk: recommended,
-      all_available_apks: allCandidates.slice(0, 10),
-      note: recommended
-        ? "Click direct_apk_download_url to download the extracted .apk directly in your browser without GitHub login."
-        : "No active APK artifacts or release assets found in this repository.",
     });
   });
 
