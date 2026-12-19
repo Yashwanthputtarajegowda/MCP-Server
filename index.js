@@ -2,7 +2,6 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import crypto from "node:crypto";
-import AdmZip from "adm-zip";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
 import { createInstagramServer } from "./servers/instagram.js";
@@ -44,99 +43,6 @@ function createOAuthAccessToken(apiKey) {
   const sig = crypto.createHmac("sha256", apiKey).update("sarvam-mcp-oauth").digest("hex");
   return `mcp_oauth_${sig}`;
 }
-
-function createApkDownloadSignature(owner, repo, type, itemId) {
-  const secret = process.env.MCP_API_KEY || process.env.GITHUB_TOKEN || "sankalp-apk-proxy";
-  return crypto
-    .createHmac("sha256", secret)
-    .update(`apk:${owner}/${repo}:${type}:${itemId}`)
-    .digest("hex")
-    .slice(0, 32);
-}
-
-// ==========================================
-// Direct APK Download & ZIP Extractor Endpoint
-// ==========================================
-app.get("/download/apk/:owner/:repo/:type/:itemId", async (req, res) => {
-  const { owner, repo, type, itemId } = req.params;
-  const { sig, filename } = req.query;
-
-  const expectedSig = createApkDownloadSignature(owner, repo, type, itemId);
-  if (!sig || sig !== expectedSig) {
-    return res.status(401).json({ error: "Invalid or missing download signature." });
-  }
-
-  const ghToken = process.env.GITHUB_TOKEN;
-  if (!ghToken) {
-    return res.status(500).json({ error: "Missing GITHUB_TOKEN on server." });
-  }
-
-  const safeOwner = encodeURIComponent(owner);
-  const safeRepo = encodeURIComponent(repo);
-  const safeId = encodeURIComponent(itemId);
-
-  try {
-    let downloadUrl;
-    const headers = {
-      Authorization: `Bearer ${ghToken}`,
-      "User-Agent": "Sankalp-MCP-Server",
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
-
-    if (type === "artifact") {
-      downloadUrl = `https://api.github.com/repos/${safeOwner}/${safeRepo}/actions/artifacts/${safeId}/zip`;
-    } else if (type === "release_asset") {
-      downloadUrl = `https://api.github.com/repos/${safeOwner}/${safeRepo}/releases/assets/${safeId}`;
-      headers.Accept = "application/octet-stream";
-    } else {
-      return res.status(400).json({ error: "Invalid download type. Use 'artifact' or 'release_asset'." });
-    }
-
-    const ghRes = await fetch(downloadUrl, { headers, redirect: "follow" });
-    if (!ghRes.ok) {
-      const errText = await ghRes.text();
-      return res.status(ghRes.status).json({ error: `GitHub fetch failed (${ghRes.status})`, details: errText });
-    }
-
-    const rawBuffer = Buffer.from(await ghRes.arrayBuffer());
-    const requestedName = typeof filename === "string" && filename.trim() ? filename.trim() : `${repo}-debug.apk`;
-
-    // If ZIP archive (standard for GitHub Actions artifacts), extract the .apk inside directly
-    const isZip = rawBuffer.length >= 4 && rawBuffer[0] === 0x50 && rawBuffer[1] === 0x4b;
-    if (isZip) {
-      const zip = new AdmZip(rawBuffer);
-      const entries = zip.getEntries().filter((e) => !e.isDirectory);
-      const apkEntry =
-        entries.find((e) => e.entryName.toLowerCase().endsWith(".apk") && e.entryName.toLowerCase().includes("debug")) ||
-        entries.find((e) => e.entryName.toLowerCase().endsWith(".apk"));
-
-      if (apkEntry) {
-        const apkBuffer = apkEntry.getData();
-        const apkName = apkEntry.entryName.split("/").pop() || requestedName;
-        res.setHeader("Content-Type", "application/vnd.android.package-archive");
-        res.setHeader("Content-Disposition", `attachment; filename="${apkName.replace(/"/g, "")}"`);
-        res.setHeader("Content-Length", apkBuffer.length);
-        return res.status(200).send(apkBuffer);
-      }
-
-      // Fallback: stream original ZIP if no .apk inside
-      const zipName = requestedName.endsWith(".zip") ? requestedName : `${requestedName}.zip`;
-      res.setHeader("Content-Type", "application/zip");
-      res.setHeader("Content-Disposition", `attachment; filename="${zipName.replace(/"/g, "")}"`);
-      res.setHeader("Content-Length", rawBuffer.length);
-      return res.status(200).send(rawBuffer);
-    }
-
-    // Direct binary asset (e.g. .apk from GitHub Release)
-    res.setHeader("Content-Type", "application/vnd.android.package-archive");
-    res.setHeader("Content-Disposition", `attachment; filename="${requestedName.replace(/"/g, "")}"`);
-    res.setHeader("Content-Length", rawBuffer.length);
-    return res.status(200).send(rawBuffer);
-  } catch (err) {
-    console.error("APK download proxy error:", err);
-    return res.status(500).json({ error: err.message || "Failed to extract or stream APK." });
-  }
-});
 
 // ==========================================
 // OAuth 2.0 Auto-Discovery & Auto-Approve Endpoints (Sarvam / Indus AI)
@@ -299,7 +205,6 @@ app.get("/", (req, res) => {
       github: "/mcp/github",
       gcp: "/mcp/gcp",
       gemini: "/mcp/gemini",
-      apk_download_proxy: "/download/apk/:owner/:repo/:type/:itemId",
     },
   });
 });
