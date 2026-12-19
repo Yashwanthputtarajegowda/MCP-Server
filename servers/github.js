@@ -110,7 +110,7 @@ const ok = (data) => ({
 });
 
 export function createGithubServer() {
-  const server = new McpServer({ name: "github-mcp", version: "4.3.0" });
+  const server = new McpServer({ name: "github-mcp", version: "4.4.0" });
 
   // --- Repositories & Branches ---
   server.tool("list_repos", "List all repositories for the authenticated user", {
@@ -569,29 +569,16 @@ export function createGithubServer() {
     body: JSON.stringify({ tag_name, name, body, target_commitish }),
   })));
 
-  server.tool("get_apk_downloads", "Fetch downloadable APK/ZIP assets from releases and Actions artifacts", {
-    owner: z.string(),
-    repo: z.string(),
-  }, async ({ owner, repo }) => {
-    const [releases, artifacts] = await Promise.all([
-      ghFetch(`/repos/${owner}/${repo}/releases`),
-      ghFetch(`/repos/${owner}/${repo}/actions/artifacts`),
-    ]);
-    return ok({
-      release_assets: releases.flatMap((r) => r.assets || []),
-      workflow_artifacts: artifacts.artifacts || [],
-    });
-  });
-
-  server.tool("get_direct_apk_link", "Find latest Debug/Release APK in any GitHub repo (Actions artifacts & Releases) and generate a 1-click direct .apk download URL (auto-extracts .apk from ZIP without needing GitHub login)", {
+  server.tool("get_apk_downloads", "Fetch downloadable APK/ZIP assets from GitHub Releases and Actions artifacts with 1-click direct .apk download URLs (auto-extracts .apk from ZIP without needing GitHub login)", {
     owner: z.string().describe("Repository owner or org e.g. Eyesearch or Indoworkspace"),
     repo: z.string().describe("Repository name e.g. Eyebrowse"),
     branch: z.string().optional().describe("Optional branch filter for Actions artifacts e.g. main or eyebrowse-app"),
     prefer: z.enum(["latest", "actions", "release"]).default("latest").describe("Where to prioritize APK search"),
-  }, async ({ owner, repo, branch, prefer }) => {
+    include_raw: z.boolean().default(false).describe("Include raw GitHub release asset and workflow artifact objects"),
+  }, async ({ owner, repo, branch, prefer, include_raw }) => {
     const [releases, artifactsData] = await Promise.all([
       ghFetch(`/repos/${owner}/${repo}/releases`).catch(() => []),
-      ghFetch(`/repos/${owner}/${repo}/actions/artifacts?per_page=20`).catch(() => ({ artifacts: [] })),
+      ghFetch(`/repos/${owner}/${repo}/actions/artifacts?per_page=30`).catch(() => ({ artifacts: [] })),
     ]);
 
     const releaseCandidates = [];
@@ -651,7 +638,13 @@ export function createGithubServer() {
     return ok({
       repo: `${owner}/${repo}`,
       recommended_apk: recommended,
-      all_available_apks: allCandidates.slice(0, 10),
+      all_available_apks: allCandidates.slice(0, 15),
+      ...(include_raw
+        ? {
+            raw_release_assets: (releases || []).flatMap((r) => r.assets || []),
+            raw_workflow_artifacts: artifactsData.artifacts || [],
+          }
+        : {}),
       note: recommended
         ? "Click direct_apk_download_url to download the extracted .apk directly in your browser without GitHub login."
         : "No active APK artifacts or release assets found in this repository.",
