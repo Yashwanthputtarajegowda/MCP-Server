@@ -289,7 +289,7 @@ export function createGithubServer() {
         message,
         content: Buffer.from(content, "utf-8").toString("base64"),
         branch,
-        ...(sha ? { sha } : {}),\n      }),
+        ...(sha ? { sha } : {}),
     });
     return ok({ status: "pushed", path, commit_sha: res.commit?.sha, url: res.content?.html_url });
   });
