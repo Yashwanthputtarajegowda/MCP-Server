@@ -465,23 +465,13 @@ export function createGithubServer() {
     }),
   })));
 
-  server.tool("create_gist", "Create a GitHub Gist snippet. Provide files_json as a JSON object mapping filenames to file contents, for example {\"hello.txt\":\"Hello world\"}.", {
+  server.tool("create_gist", "Create a GitHub Gist snippet", {
     description: z.string().optional(),
     public_gist: z.boolean().default(false),
-    files_json: z.string().describe("JSON object mapping each filename to its text content. Example: {\\\"hello.txt\\\":\\\"Hello world\\\"}"),
-  }, async ({ description, public_gist, files_json }) => {
-    let files;
-    try {
-      files = JSON.parse(files_json);
-    } catch {
-      throw new Error("files_json must be a valid JSON object mapping filenames to text contents.");
-    }
-    if (!files || typeof files !== "object" || Array.isArray(files) ||
-        Object.entries(files).some(([name, value]) => !name || typeof value !== "string")) {
-      throw new Error("files_json must be a JSON object whose values are strings.");
-    }
+    files: z.record(z.string()),
+  }, async ({ description, public_gist, files }) => {
     const formattedFiles = Object.fromEntries(
-      Object.entries(files).map(([name, fileContent]) => [name, { content: fileContent }])
+      Object.entries(files).map(([name, content]) => [name, { content }])
     );
     return ok(await ghFetch("/gists", {
       method: "POST",
