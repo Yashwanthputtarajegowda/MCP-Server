@@ -178,10 +178,54 @@ function authMiddleware(req, res, next) {
 }
 
 // Helper to mount each separate MCP server cleanly in stateless Streamable HTTP mode
+// Gemini's custom-app validator accepts only a restricted JSON Schema subset for tool
+// parameters. The SDK emits "$schema" and "additionalProperties" on every tool, plus an
+// "execution" extension block, and none of those are understood there. Strip them from the
+// tools/list payload. Tool calling is unaffected: these keywords never reach the model.
+const UNSUPPORTED_SCHEMA_KEYS = new Set(["$schema", "$id", "additionalProperties", "format"]);
+
+function sanitizeSchema(node) {
+  if (Array.isArray(node)) return node.map(sanitizeSchema);
+  if (node && typeof node === "object") {
+    const clean = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue;
+      clean[key] = sanitizeSchema(value);
+    }
+    return clean;
+  }
+  return node;
+}
+
+function sanitizeToolsResult(result) {
+  if (!result || !Array.isArray(result.tools)) return result;
+  return {
+    ...result,
+    tools: result.tools.map((tool) => {
+      const clean = { ...tool };
+      delete clean.execution;
+      if (clean.inputSchema) clean.inputSchema = sanitizeSchema(clean.inputSchema);
+      if (clean.outputSchema) clean.outputSchema = sanitizeSchema(clean.outputSchema);
+      return clean;
+    }),
+  };
+}
+
+// The SDK answers tools/list from a handler it installs on first tool registration, so the
+// clean-up is applied by wrapping that entry in the low-level handler map.
+function wrapToolsList(server) {
+  const handlers = server?.server?._requestHandlers;
+  if (!handlers || typeof handlers.get !== "function") return;
+  const original = handlers.get("tools/list");
+  if (!original) return;
+  handlers.set("tools/list", async (request, extra) => sanitizeToolsResult(await original(request, extra)));
+}
+
 function mountMcpRoute(routePath, createServerFn) {
   app.all(routePath, authMiddleware, async (req, res) => {
     try {
       const server = createServerFn();
+      wrapToolsList(server);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
       });
