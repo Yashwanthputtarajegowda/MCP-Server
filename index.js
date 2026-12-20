@@ -83,7 +83,13 @@ app.post("/oauth/register", (req, res) => {
     client_secret: `mcp-secret-${Date.now()}`,
     client_id_issued_at: Math.floor(Date.now() / 1000),
     client_secret_expires_at: 0,
-    redirect_uris: Array.isArray(body.redirect_uris) ? body.redirect_uris : [],
+    // A form-encoded registration body delivers redirect_uris as a string, not an array.
+    // Normalise both shapes so the client gets its redirect URI echoed back.
+    redirect_uris: Array.isArray(body.redirect_uris)
+      ? body.redirect_uris
+      : body.redirect_uris
+        ? [body.redirect_uris]
+        : [],
     grant_types: Array.isArray(body.grant_types) ? body.grant_types : ["authorization_code", "refresh_token"],
     response_types: Array.isArray(body.response_types) ? body.response_types : ["code"],
     token_endpoint_auth_method: body.token_endpoint_auth_method || "none",
