@@ -61,9 +61,14 @@ function oauthNotConfigured(res) {
 }
 
 app.get(/^\/\.well-known\/oauth-protected-resource(\/.*)?$/, (req, res) => {
-  if (!oauthEnabled()) return oauthNotConfigured(res);
   const baseUrl = getBaseUrl(req);
   const subPath = req.path.replace(/^\/\.well-known\/oauth-protected-resource/, "");
+  // The root document answers 404 while no bearer key is configured: that is the
+  // request the Gemini app's URL check makes, and it passes only when no auth is
+  // advertised there. The path-scoped document (what a client fetches for a specific
+  // /mcp/<name> endpoint) still describes that endpoint, so the connect step can find
+  // the authorization server it looks for.
+  if (!oauthEnabled() && !subPath) return oauthNotConfigured(res);
   const resource = subPath ? `${baseUrl}${subPath}` : baseUrl;
 
   res.status(200).json({
@@ -75,7 +80,6 @@ app.get(/^\/\.well-known\/oauth-protected-resource(\/.*)?$/, (req, res) => {
 });
 
 app.get(/^\/\.well-known\/oauth-authorization-server(\/.*)?$/, (req, res) => {
-  if (!oauthEnabled()) return oauthNotConfigured(res);
   const baseUrl = getBaseUrl(req);
   res.status(200).json({
     issuer: baseUrl,
@@ -91,7 +95,6 @@ app.get(/^\/\.well-known\/oauth-authorization-server(\/.*)?$/, (req, res) => {
 });
 
 app.post("/oauth/register", (req, res) => {
-  if (!oauthEnabled()) return oauthNotConfigured(res);
   const body = req.body || {};
   // A form-encoded body delivers redirect_uris as a string, not an array.
   // Normalise both shapes so the client gets its redirect URI echoed back.
@@ -113,7 +116,6 @@ app.post("/oauth/register", (req, res) => {
 });
 
 app.all("/oauth/authorize", (req, res) => {
-  if (!oauthEnabled()) return oauthNotConfigured(res);
   const params = { ...req.query, ...(req.body || {}) };
   const { redirect_uri, state } = params;
 
@@ -140,7 +142,6 @@ app.all("/oauth/authorize", (req, res) => {
 });
 
 app.post("/oauth/token", (req, res) => {
-  if (!oauthEnabled()) return oauthNotConfigured(res);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Pragma", "no-cache");
   const accessToken = createOAuthAccessToken(process.env.MCP_API_KEY);
