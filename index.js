@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createInstagramServer } from "./servers/instagram.js";
 import { createYoutubeServer } from "./servers/youtube.js";
 import { createTelegramServer } from "./servers/telegram.js";
+import { createTelegramPersonalServer } from "./servers/telegram-personal.js";
 import { createWhatsappServer } from "./servers/whatsapp.js";
 import { createGithubServer } from "./servers/github.js";
 import { createGcpServer } from "./servers/gcp.js";
@@ -207,6 +208,7 @@ app.get("/", (req, res) => {
       instagram: "/mcp/instagram",
       youtube: "/mcp/youtube",
       telegram: "/mcp/telegram",
+      "telegram-personal": "/mcp/telegram-personal",
       whatsapp: "/mcp/whatsapp",
       github: "/mcp/github",
       gcp: "/mcp/gcp",
@@ -219,6 +221,7 @@ app.get("/", (req, res) => {
 mountMcpRoute("/mcp/instagram", createInstagramServer);
 mountMcpRoute("/mcp/youtube", createYoutubeServer);
 mountMcpRoute("/mcp/telegram", createTelegramServer);
+mountMcpRoute("/mcp/telegram-personal", createTelegramPersonalServer);
 mountMcpRoute("/mcp/whatsapp", createWhatsappServer);
 mountMcpRoute("/mcp/github", createGithubServer);
 mountMcpRoute("/mcp/gcp", createGcpServer);
