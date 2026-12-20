@@ -48,7 +48,20 @@ function createOAuthAccessToken(apiKey) {
 // OAuth 2.0 Auto-Discovery & Auto-Approve Endpoints (Sarvam / Indus AI)
 // ==========================================
 
+// The OAuth endpoints only mean something when a bearer key is configured.
+// With no MCP_API_KEY, authMiddleware lets every request through, so advertising
+// an authorization server would push clients into an OAuth flow that gates nothing
+// and can fail URL verification. Read at call time, never at import time.
+function oauthEnabled() {
+  return Boolean(process.env.MCP_API_KEY);
+}
+
+function oauthNotConfigured(res) {
+  return res.status(404).json({ error: "not_found", error_description: "OAuth is not enabled on this server." });
+}
+
 app.get(/^\/\.well-known\/oauth-protected-resource(\/.*)?$/, (req, res) => {
+  if (!oauthEnabled()) return oauthNotConfigured(res);
   const baseUrl = getBaseUrl(req);
   const subPath = req.path.replace(/^\/\.well-known\/oauth-protected-resource/, "");
   const resource = subPath ? `${baseUrl}${subPath}` : baseUrl;
@@ -62,6 +75,7 @@ app.get(/^\/\.well-known\/oauth-protected-resource(\/.*)?$/, (req, res) => {
 });
 
 app.get(/^\/\.well-known\/oauth-authorization-server(\/.*)?$/, (req, res) => {
+  if (!oauthEnabled()) return oauthNotConfigured(res);
   const baseUrl = getBaseUrl(req);
   res.status(200).json({
     issuer: baseUrl,
@@ -77,13 +91,21 @@ app.get(/^\/\.well-known\/oauth-authorization-server(\/.*)?$/, (req, res) => {
 });
 
 app.post("/oauth/register", (req, res) => {
+  if (!oauthEnabled()) return oauthNotConfigured(res);
   const body = req.body || {};
+  // A form-encoded body delivers redirect_uris as a string, not an array.
+  // Normalise both shapes so the client gets its redirect URI echoed back.
+  const redirectUris = Array.isArray(body.redirect_uris)
+    ? body.redirect_uris
+    : body.redirect_uris
+      ? [body.redirect_uris]
+      : [];
   res.status(201).json({
     client_id: body.client_id || `mcp-client-${Date.now()}`,
     client_secret: `mcp-secret-${Date.now()}`,
     client_id_issued_at: Math.floor(Date.now() / 1000),
     client_secret_expires_at: 0,
-    redirect_uris: Array.isArray(body.redirect_uris) ? body.redirect_uris : [],
+    redirect_uris: redirectUris,
     grant_types: Array.isArray(body.grant_types) ? body.grant_types : ["authorization_code", "refresh_token"],
     response_types: Array.isArray(body.response_types) ? body.response_types : ["code"],
     token_endpoint_auth_method: body.token_endpoint_auth_method || "none",
@@ -91,6 +113,7 @@ app.post("/oauth/register", (req, res) => {
 });
 
 app.all("/oauth/authorize", (req, res) => {
+  if (!oauthEnabled()) return oauthNotConfigured(res);
   const params = { ...req.query, ...(req.body || {}) };
   const { redirect_uri, state } = params;
 
@@ -117,6 +140,7 @@ app.all("/oauth/authorize", (req, res) => {
 });
 
 app.post("/oauth/token", (req, res) => {
+  if (!oauthEnabled()) return oauthNotConfigured(res);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Pragma", "no-cache");
   const accessToken = createOAuthAccessToken(process.env.MCP_API_KEY);
