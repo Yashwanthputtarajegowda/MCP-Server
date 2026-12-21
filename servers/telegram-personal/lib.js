@@ -89,6 +89,13 @@ export async function sweepMediaDir() {
   }
 }
 
+// Telegram returns bigInt values in some responses; JSON.stringify throws on those.
+export function toPlain(value) {
+  return JSON.parse(
+    JSON.stringify(value, (_key, v) => (typeof v === "bigint" ? v.toString() : v))
+  );
+}
+
 export function messageSummary(m) {
   return {
     id: m.id,

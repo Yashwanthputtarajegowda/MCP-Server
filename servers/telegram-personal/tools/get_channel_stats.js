@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Api, ok, getClient, safe } from "../lib.js";
+import { Api, safe, getClient, toPlain } from "../lib.js";
 
 export function register(server) {
 
@@ -11,7 +11,7 @@ export function register(server) {
       const client = await getClient();
       const entity = await client.getInputEntity(channel);
       const stats = await client.invoke(new Api.stats.GetBroadcastStats({ channel: entity }));
-      return { ok: true, channel, stats: JSON.parse(JSON.stringify(stats)) };
+      return { ok: true, channel, stats: toPlain(stats) };
     })
   );
 }
