@@ -53,6 +53,9 @@ import { register as m_promote_admin } from "./tools/promote_admin.js";
 import { register as m_demote_admin } from "./tools/demote_admin.js";
 import { register as m_list_admins } from "./tools/list_admins.js";
 import { register as m_restrict_member } from "./tools/restrict_member.js";
+import { register as i_create_invite_link } from "./tools/create_invite_link.js";
+import { register as i_list_invite_links } from "./tools/list_invite_links.js";
+import { register as i_revoke_invite_link } from "./tools/revoke_invite_link.js";
 
 export function createTelegramPersonalServer() {
   const server = new McpServer({ name: "telegram-personal-mcp", version: "1.0.0" });
@@ -110,6 +113,9 @@ export function createTelegramPersonalServer() {
   m_demote_admin(server);
   m_list_admins(server);
   m_restrict_member(server);
+  i_create_invite_link(server);
+  i_list_invite_links(server);
+  i_revoke_invite_link(server);
 
   return server;
 }
