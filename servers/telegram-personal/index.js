@@ -36,6 +36,14 @@ import { register as c_set_protected_content } from "./tools/set_protected_conte
 import { register as c_set_discussion_group } from "./tools/set_discussion_group.js";
 import { register as c_get_channel_stats } from "./tools/get_channel_stats.js";
 import { register as c_get_admin_log } from "./tools/get_admin_log.js";
+import { register as g_delete_group } from "./tools/delete_group.js";
+import { register as g_set_slow_mode } from "./tools/set_slow_mode.js";
+import { register as g_set_group_permissions } from "./tools/set_group_permissions.js";
+import { register as g_set_group_ttl } from "./tools/set_group_ttl.js";
+import { register as g_toggle_join_requests } from "./tools/toggle_join_requests.js";
+import { register as g_approve_join_request } from "./tools/approve_join_request.js";
+import { register as g_decline_join_request } from "./tools/decline_join_request.js";
+import { register as g_join_chat } from "./tools/join_chat.js";
 
 export function createTelegramPersonalServer() {
   const server = new McpServer({ name: "telegram-personal-mcp", version: "1.0.0" });
@@ -76,6 +84,14 @@ export function createTelegramPersonalServer() {
   c_set_discussion_group(server);
   c_get_channel_stats(server);
   c_get_admin_log(server);
+  g_delete_group(server);
+  g_set_slow_mode(server);
+  g_set_group_permissions(server);
+  g_set_group_ttl(server);
+  g_toggle_join_requests(server);
+  g_approve_join_request(server);
+  g_decline_join_request(server);
+  g_join_chat(server);
 
   return server;
 }
