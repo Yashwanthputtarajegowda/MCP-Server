@@ -26,6 +26,18 @@ import { register as r23 } from "./tools/lookup_instagram_user.js";
 import { register as r24 } from "./tools/list_tagged_media.js";
 import { register as r25 } from "./tools/search_hashtag.js";
 import { register as r26 } from "./tools/get_account_insights.js";
+import { register as n0 } from "./tools/get_profile_activity.js";
+import { register as n1 } from "./tools/get_follower_growth.js";
+import { register as n2 } from "./tools/get_story_insights.js";
+import { register as n3 } from "./tools/get_reel_insights.js";
+import { register as n4 } from "./tools/get_audience_demographics.js";
+import { register as n5 } from "./tools/get_online_followers.js";
+import { register as n6 } from "./tools/get_insights_by_period.js";
+import { register as n7 } from "./tools/get_media_children.js";
+import { register as n8 } from "./tools/get_conversation_messages.js";
+import { register as n9 } from "./tools/get_conversation_details.js";
+import { register as n10 } from "./tools/get_token_info.js";
+import { register as n11 } from "./tools/refresh_long_lived_token.js";
 
 export function createInstagramServer() {
   const server = new McpServer({ name: "instagram-mcp", version: "3.0.0" });
@@ -56,6 +68,18 @@ export function createInstagramServer() {
   r24(server);
   r25(server);
   r26(server);
+  n0(server);
+  n1(server);
+  n2(server);
+  n3(server);
+  n4(server);
+  n5(server);
+  n6(server);
+  n7(server);
+  n8(server);
+  n9(server);
+  n10(server);
+  n11(server);
 
   return server;
 }
