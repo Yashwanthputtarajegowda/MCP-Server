@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import crypto from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
-import { createInstagramServer } from "./servers/instagram.js";
+import { createInstagramServer } from "./servers/instagram/index.js";
 import { createYoutubeServer } from "./servers/youtube.js";
 import { createTelegramServer } from "./servers/telegram.js";
 import { createTelegramPersonalServer } from "./servers/telegram-personal/index.js";
