@@ -28,7 +28,7 @@ export function register(server) {
         new Api.channels.EditBanned({
           channel,
           participant,
-          banned_rights: new Api.ChatBannedRights({ until_date: until, view_messages: true }),
+          bannedRights: new Api.ChatBannedRights({ untilDate: until, viewMessages: true }),
         })
       );
       return { ok: true, chat, user, banned_until: until || "forever" };

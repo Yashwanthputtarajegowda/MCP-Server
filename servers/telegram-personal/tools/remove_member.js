@@ -22,10 +22,10 @@ export function register(server) {
       const client = await getClient();
       const channel = await client.getInputEntity(chat);
       const participant = await client.getInputEntity(user);
-      const kick = new Api.ChatBannedRights({ until_date: 0, view_messages: true });
-      const free = new Api.ChatBannedRights({ until_date: 0 });
-      await client.invoke(new Api.channels.EditBanned({ channel, participant, banned_rights: kick }));
-      await client.invoke(new Api.channels.EditBanned({ channel, participant, banned_rights: free }));
+      const kick = new Api.ChatBannedRights({ untilDate: 0, viewMessages: true });
+      const free = new Api.ChatBannedRights({ untilDate: 0 });
+      await client.invoke(new Api.channels.EditBanned({ channel, participant, bannedRights: kick }));
+      await client.invoke(new Api.channels.EditBanned({ channel, participant, bannedRights: free }));
       return { ok: true, chat, user, removed: true };
     })
   );

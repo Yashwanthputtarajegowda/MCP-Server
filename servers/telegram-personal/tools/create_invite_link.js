@@ -31,7 +31,7 @@ export function register(server) {
       const invite = await client.invoke(
         new Api.messages.ExportChatInvite({
           peer,
-          expire_date: expire,
+          expireDate: expire,
           usage_limit,
           title: title || "",
           request_needed,

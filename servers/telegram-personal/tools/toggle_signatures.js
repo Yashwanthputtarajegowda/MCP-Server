@@ -16,8 +16,8 @@ export function register(server) {
       await client.invoke(
         new Api.channels.ToggleSignatures({
           channel: entity,
-          signatures_enabled: enabled,
-          profiles_enabled: enabled,
+          signaturesEnabled: enabled,
+          profilesEnabled: enabled,
         })
       );
       return { ok: true, channel, signatures: enabled };

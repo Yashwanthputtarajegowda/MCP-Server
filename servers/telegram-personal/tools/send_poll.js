@@ -30,7 +30,7 @@ export function register(server) {
         quiz,
       });
       const sent = await client.sendFile(entity, {
-        file: new Api.InputMediaPoll({ poll, correct_answers: quiz ? [Buffer.from([correct_option])] : undefined }),
+        file: new Api.InputMediaPoll({ poll, correctAnswers: quiz ? [Buffer.from([correct_option])] : undefined }),
       });
       return { ok: true, sent: messageSummary(sent) };
     })

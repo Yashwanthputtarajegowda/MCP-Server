@@ -14,7 +14,7 @@ export function register(server) {
       const client = await getClient();
       const peer = await client.getInputEntity(chat);
       const userId = await client.getInputEntity(user);
-      await client.invoke(new Api.messages.HideChatJoinRequest({ peer, approved: true, user_id: userId }));
+      await client.invoke(new Api.messages.HideChatJoinRequest({ peer, approved: true, userId: userId }));
       return { ok: true, chat, user, approved: true };
     })
   );

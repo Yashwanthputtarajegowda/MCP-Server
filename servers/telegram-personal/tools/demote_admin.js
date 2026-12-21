@@ -25,8 +25,8 @@ export function register(server) {
       await client.invoke(
         new Api.channels.EditAdmin({
           channel,
-          user_id: target,
-          admin_rights: new Api.ChatAdminRights({}),
+          userId: target,
+          adminRights: new Api.ChatAdminRights({}),
         })
       );
       return { ok: true, chat, user, admin: false };
