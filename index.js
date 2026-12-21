@@ -7,7 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createInstagramServer } from "./servers/instagram.js";
 import { createYoutubeServer } from "./servers/youtube.js";
 import { createTelegramServer } from "./servers/telegram.js";
-import { createTelegramPersonalServer } from "./servers/telegram-personal.js";
+import { createTelegramPersonalServer } from "./servers/telegram-personal/index.js";
 import { createWhatsappServer } from "./servers/whatsapp.js";
 import { createGithubServer } from "./servers/github.js";
 import { createGcpServer } from "./servers/gcp.js";
