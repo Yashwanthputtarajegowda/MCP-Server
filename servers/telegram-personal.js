@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
+import { promises as fs } from "node:fs";
 import { z } from "zod";
 
 const ok = (data) => ({
@@ -40,6 +41,53 @@ function safe(fn) {
       return ok({ ok: false, error: error.message || String(error) });
     }
   };
+}
+
+
+// Media saved by save_media_file lives here. /tmp is ephemeral on Render, and the
+// files are removed as soon as they are sent, so nothing accumulates.
+const MEDIA_DIR = "/tmp/mcp-media";
+const MEDIA_TTL_MS = 60 * 60 * 1000;
+
+function extensionFor(mime) {
+  const map = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "video/mp4": ".mp4",
+    "audio/mpeg": ".mp3",
+    "audio/ogg": ".ogg",
+    "application/pdf": ".pdf",
+  };
+  return map[mime] || "";
+}
+
+function mimeOf(message) {
+  return (
+    message?.document?.mimeType ||
+    message?.photo?.mimeType ||
+    (message?.photo ? "image/jpeg" : "") ||
+    "application/octet-stream"
+  );
+}
+
+async function sweepMediaDir() {
+  try {
+    const entries = await fs.readdir(MEDIA_DIR);
+    const now = Date.now();
+    for (const name of entries) {
+      const full = `${MEDIA_DIR}/${name}`;
+      try {
+        const stat = await fs.stat(full);
+        if (now - stat.mtimeMs > MEDIA_TTL_MS) await fs.unlink(full);
+      } catch {
+        // A file that vanished between readdir and stat is fine.
+      }
+    }
+  } catch {
+    // No directory yet.
+  }
 }
 
 function messageSummary(m) {
@@ -284,6 +332,46 @@ export function createTelegramPersonalServer() {
     })
   );
 
+  server.tool(
+    "save_media_file",
+    "Download the media on one message to a temporary file on the server and return its path, size and mime type. Works for DMs, groups, channels and Saved Messages. Use the returned path with send_dm_file; the file is deleted automatically after it is sent, and anything older than an hour is swept on the next save",
+    {
+      chat: z.string().describe("Username (@name), phone, or numeric id of the chat"),
+      message_id: z.number().int().describe("The message id that carries the media"),
+      max_mb: z.number().min(1).max(100).default(20).describe("Refuse files larger than this many megabytes"),
+    },
+    safe(async ({ chat, message_id, max_mb }) => {
+      const client = await getClient();
+      const entity = await client.getEntity(chat);
+      const [message] = await client.getMessages(entity, { ids: [message_id] });
+      if (!message?.media) return { ok: false, error: "That message has no media." };
+
+      const buffer = await client.downloadMedia(message, {});
+      if (!buffer) return { ok: false, error: "Telegram returned no file." };
+
+      const size = buffer.length;
+      if (size > max_mb * 1024 * 1024) {
+        return { ok: false, error: `File is ${size} bytes, above the ${max_mb} MB cap.` };
+      }
+
+      await sweepMediaDir();
+      await fs.mkdir(MEDIA_DIR, { recursive: true });
+
+      const mime = mimeOf(message);
+      const path = `${MEDIA_DIR}/${message.id}-${Date.now()}${extensionFor(mime)}`;
+      await fs.writeFile(path, buffer);
+
+      return {
+        ok: true,
+        path,
+        size,
+        mime,
+        message: messageSummary(message),
+        note: "Pass this path to send_dm_file. The file is removed after it is sent.",
+      };
+    })
+  );
+
   // ---------- send ----------
 
   server.tool(
@@ -400,8 +488,15 @@ export function createTelegramPersonalServer() {
     safe(async ({ to, file, caption }) => {
       const client = await getClient();
       const entity = await client.getEntity(to);
-      const sent = await client.sendFile(entity, { file, caption: caption || "" });
-      return { ok: true, sent: messageSummary(sent) };
+      try {
+        const sent = await client.sendFile(entity, { file, caption: caption || "" });
+        return { ok: true, sent: messageSummary(sent) };
+      } finally {
+        // A file handed over by save_media_file is temporary: drop it either way.
+        if (typeof file === "string" && file.startsWith(`${MEDIA_DIR}/`)) {
+          await fs.unlink(file).catch(() => {});
+        }
+      }
     })
   );
 
