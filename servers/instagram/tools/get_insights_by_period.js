@@ -8,7 +8,7 @@ export function register(server) {
     "Account insights for a chosen date range and metrics",
     {
       account: z.enum(["gowdruvlogs", "yashwanth_puttarajegowda"]).default("gowdruvlogs").describe("Which connected account"),
-      metrics: z.string().default("reach,impressions,profile_views").describe("Comma separated metric names"),
+      metrics: z.string().default("reach,views,profile_views").describe("Comma separated metric names"),
       since: z.string().describe("Start date, YYYY-MM-DD"),
       until: z.string().describe("End date, YYYY-MM-DD"),
       period: z.enum(["day", "week", "days_28"]).default("day").describe("Aggregation window"),
