@@ -17,7 +17,7 @@ export function register(server) {
       const client = await getClient();
       const entity = await client.getEntity(to);
       const sent = await client.sendFile(entity, {
-        file: new Api.InputMediaContact({ phone_number: phone, first_name, last_name, vcard: "" }),
+        file: new Api.InputMediaContact({ phoneNumber: phone, first_name, last_name, vcard: "" }),
       });
       return { ok: true, sent: messageSummary(sent) };
     })

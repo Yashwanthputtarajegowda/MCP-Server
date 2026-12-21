@@ -18,19 +18,19 @@ export function register(server) {
       const client = await getClient();
       const entity = await client.getInputEntity(args.group);
       const rights = new Api.ChatBannedRights({
-        until_date: 0,
-        send_messages: !args.allow_send_messages,
-        send_media: !args.allow_send_media,
-        send_stickers: !args.allow_send_media,
-        send_gifs: !args.allow_send_media,
-        send_games: !args.allow_send_media,
-        send_inline: !args.allow_send_media,
-        embed_links: !args.allow_send_media,
-        invite_users: !args.allow_add_users,
-        pin_messages: !args.allow_pin,
-        change_info: !args.allow_change_info,
+        untilDate: 0,
+        sendMessages: !args.allow_send_messages,
+        sendMedia: !args.allow_send_media,
+        sendStickers: !args.allow_send_media,
+        sendGifs: !args.allow_send_media,
+        sendGames: !args.allow_send_media,
+        sendInline: !args.allow_send_media,
+        embedLinks: !args.allow_send_media,
+        inviteUsers: !args.allow_add_users,
+        pinMessages: !args.allow_pin,
+        changeInfo: !args.allow_change_info,
       });
-      await client.invoke(new Api.messages.EditChatDefaultBannedRights({ peer: entity, banned_rights: rights }));
+      await client.invoke(new Api.messages.EditChatDefaultBannedRights({ peer: entity, bannedRights: rights }));
       return { ok: true, group: args.group, permissions: {
         send_messages: args.allow_send_messages,
         send_media: args.allow_send_media,

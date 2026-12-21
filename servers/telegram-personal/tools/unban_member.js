@@ -26,7 +26,7 @@ export function register(server) {
         new Api.channels.EditBanned({
           channel,
           participant,
-          banned_rights: new Api.ChatBannedRights({ until_date: 0 }),
+          bannedRights: new Api.ChatBannedRights({ untilDate: 0 }),
         })
       );
       return { ok: true, chat, user, banned: false };

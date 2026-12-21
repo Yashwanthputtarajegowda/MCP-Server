@@ -31,14 +31,14 @@ export function register(server) {
       await client.invoke(
         new Api.channels.EditAdmin({
           channel,
-          user_id: user,
-          admin_rights: new Api.ChatAdminRights({
-            delete_messages: args.can_delete_messages,
-            ban_users: args.can_ban_users,
-            invite_users: args.can_invite_users,
-            pin_messages: args.can_pin_messages,
-            change_info: args.can_change_info,
-            manage_call: args.can_manage_call,
+          userId: user,
+          adminRights: new Api.ChatAdminRights({
+            deleteMessages: args.can_delete_messages,
+            banUsers: args.can_ban_users,
+            inviteUsers: args.can_invite_users,
+            pinMessages: args.can_pin_messages,
+            changeInfo: args.can_change_info,
+            manageCall: args.can_manage_call,
           }),
         })
       );

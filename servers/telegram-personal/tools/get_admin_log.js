@@ -14,7 +14,7 @@ export function register(server) {
       const client = await getClient();
       const entity = await client.getInputEntity(chat);
       const log = await client.invoke(
-        new Api.channels.GetAdminLog({ channel: entity, q: "", max_id: 0, min_id: 0, limit })
+        new Api.channels.GetAdminLog({ channel: entity, q: "", maxId: 0, minId: 0, limit })
       );
       return {
         ok: true,

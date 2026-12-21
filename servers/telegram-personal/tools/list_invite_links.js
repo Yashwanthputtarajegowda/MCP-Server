@@ -27,7 +27,7 @@ export function register(server) {
       const result = await client.invoke(
         new Api.messages.GetExportedChatInvites({
           peer,
-          admin_id: new Api.InputUserSelf(),
+          adminId: new Api.InputUserSelf(),
           limit,
         })
       );

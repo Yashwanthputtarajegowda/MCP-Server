@@ -30,10 +30,10 @@ export function register(server) {
         new Api.channels.EditBanned({
           channel,
           participant,
-          banned_rights: new Api.ChatBannedRights({
-            until_date: until,
-            send_messages: !args.allow_send_messages,
-            send_media: !args.allow_send_media,
+          bannedRights: new Api.ChatBannedRights({
+            untilDate: until,
+            sendMessages: !args.allow_send_messages,
+            sendMedia: !args.allow_send_media,
           }),
         })
       );

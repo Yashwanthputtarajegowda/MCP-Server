@@ -17,7 +17,7 @@ export function register(server) {
       const entity = await client.getEntity(to);
       const sent = await client.sendFile(entity, {
         file: new Api.InputMediaGeoPoint({
-          geo_point: new Api.InputGeoPoint({ lat: latitude, long: longitude }),
+          geoPoint: new Api.InputGeoPoint({ lat: latitude, long: longitude }),
         }),
       });
       return { ok: true, sent: messageSummary(sent) };
