@@ -9,6 +9,7 @@ import { createYoutubeServer } from "./servers/youtube.js";
 import { createTelegramServer } from "./servers/telegram.js";
 import { createTelegramPersonalServer } from "./servers/telegram-personal/index.js";
 import { createWhatsappServer } from "./servers/whatsapp.js";
+import { createWhatsappPersonalServer } from "./servers/whatsapp-personal/index.js";
 import { createGithubServer } from "./servers/github.js";
 import { createGcpServer } from "./servers/gcp.js";
 import { createGeminiServer } from "./servers/gemini.js";
@@ -210,6 +211,7 @@ app.get("/", (req, res) => {
       telegram: "/mcp/telegram",
       "telegram-personal": "/mcp/telegram-personal",
       whatsapp: "/mcp/whatsapp",
+      "whatsapp-personal": "/mcp/whatsapp-personal",
       github: "/mcp/github",
       gcp: "/mcp/gcp",
       gemini: "/mcp/gemini",
@@ -223,6 +225,7 @@ mountMcpRoute("/mcp/youtube", createYoutubeServer);
 mountMcpRoute("/mcp/telegram", createTelegramServer);
 mountMcpRoute("/mcp/telegram-personal", createTelegramPersonalServer);
 mountMcpRoute("/mcp/whatsapp", createWhatsappServer);
+mountMcpRoute("/mcp/whatsapp-personal", createWhatsappPersonalServer);
 mountMcpRoute("/mcp/github", createGithubServer);
 mountMcpRoute("/mcp/gcp", createGcpServer);
 mountMcpRoute("/mcp/gemini", createGeminiServer);
