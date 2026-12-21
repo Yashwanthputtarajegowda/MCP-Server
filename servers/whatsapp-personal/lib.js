@@ -42,6 +42,7 @@ const silentLogger = {
   fatal() {},
 };
 
+let ignoreEnvSession = false;
 let socket = null;
 let qrString = null;
 let state = "idle"; // idle | qr | connecting | open | closed
@@ -73,6 +74,7 @@ function remember(message) {
 }
 
 export async function restoreSession() {
+  if (ignoreEnvSession) return false;
   const blob = process.env.WHATSAPP_SESSION;
   if (!blob) return false;
   try {
@@ -132,6 +134,24 @@ export async function waitForSocket(timeoutMs = 15000) {
     await new Promise((r) => setTimeout(r, 500));
   }
   return connectionInfo();
+}
+
+// Wipes the local auth folder and ignores WHATSAPP_SESSION for this process, so a
+// logged-out or revoked session stops poisoning every new attempt with a 401.
+export async function resetAuth() {
+  try {
+    if (socket) {
+      try { socket.end(undefined); } catch {}
+    }
+  } finally {
+    socket = null;
+    qrString = null;
+    state = "idle";
+    lastError = null;
+    ignoreEnvSession = true;
+    await fs.rm(AUTH_DIR, { recursive: true, force: true });
+  }
+  return { cleared: true };
 }
 
 export function connectionInfo() {
