@@ -38,6 +38,16 @@ import { register as n8 } from "./tools/get_conversation_messages.js";
 import { register as n9 } from "./tools/get_conversation_details.js";
 import { register as n10 } from "./tools/get_token_info.js";
 import { register as n11 } from "./tools/refresh_long_lived_token.js";
+import { register as q0 } from "./tools/list_mentions.js";
+import { register as q1 } from "./tools/get_hashtag_top_media.js";
+import { register as q2 } from "./tools/get_hashtag_recent_media.js";
+import { register as q3 } from "./tools/get_business_discovery.js";
+import { register as q4 } from "./tools/publish_video.js";
+import { register as q5 } from "./tools/get_linked_page.js";
+import { register as q6 } from "./tools/get_publishing_eligibility.js";
+import { register as q7 } from "./tools/get_rate_limit_status.js";
+import { register as q8 } from "./tools/list_catalog_products.js";
+import { register as q9 } from "./tools/get_media_permalink.js";
 
 export function createInstagramServer() {
   const server = new McpServer({ name: "instagram-mcp", version: "3.0.0" });
@@ -80,6 +90,16 @@ export function createInstagramServer() {
   n9(server);
   n10(server);
   n11(server);
+  q0(server);
+  q1(server);
+  q2(server);
+  q3(server);
+  q4(server);
+  q5(server);
+  q6(server);
+  q7(server);
+  q8(server);
+  q9(server);
 
   return server;
 }
