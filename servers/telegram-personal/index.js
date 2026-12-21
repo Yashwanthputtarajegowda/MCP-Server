@@ -56,6 +56,11 @@ import { register as m_restrict_member } from "./tools/restrict_member.js";
 import { register as i_create_invite_link } from "./tools/create_invite_link.js";
 import { register as i_list_invite_links } from "./tools/list_invite_links.js";
 import { register as i_revoke_invite_link } from "./tools/revoke_invite_link.js";
+import { register as p_get_my_profile } from "./tools/get_my_profile.js";
+import { register as p_update_my_profile } from "./tools/update_my_profile.js";
+import { register as p_get_user_info } from "./tools/get_user_info.js";
+import { register as p_add_contact } from "./tools/add_contact.js";
+import { register as p_delete_contact } from "./tools/delete_contact.js";
 
 export function createTelegramPersonalServer() {
   const server = new McpServer({ name: "telegram-personal-mcp", version: "1.0.0" });
@@ -116,6 +121,11 @@ export function createTelegramPersonalServer() {
   i_create_invite_link(server);
   i_list_invite_links(server);
   i_revoke_invite_link(server);
+  p_get_my_profile(server);
+  p_update_my_profile(server);
+  p_get_user_info(server);
+  p_add_contact(server);
+  p_delete_contact(server);
 
   return server;
 }
