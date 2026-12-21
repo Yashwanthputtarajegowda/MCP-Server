@@ -28,6 +28,7 @@ export function register(server) {
           channel,
           userId: target,
           adminRights: new Api.ChatAdminRights({}),
+          rank: "",
         })
       );
       return { ok: true, chat, user, admin: false };
