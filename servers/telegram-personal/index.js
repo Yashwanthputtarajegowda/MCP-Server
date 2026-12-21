@@ -26,6 +26,16 @@ import { register as r23 } from "./tools/block_user.js";
 import { register as r24 } from "./tools/list_archived_dialogs.js";
 import { register as r25 } from "./tools/create_group.js";
 import { register as r26 } from "./tools/add_group_member.js";
+import { register as c_create_channel } from "./tools/create_channel.js";
+import { register as c_delete_channel } from "./tools/delete_channel.js";
+import { register as c_update_channel } from "./tools/update_channel.js";
+import { register as c_set_channel_username } from "./tools/set_channel_username.js";
+import { register as c_remove_channel_username } from "./tools/remove_channel_username.js";
+import { register as c_toggle_signatures } from "./tools/toggle_signatures.js";
+import { register as c_set_protected_content } from "./tools/set_protected_content.js";
+import { register as c_set_discussion_group } from "./tools/set_discussion_group.js";
+import { register as c_get_channel_stats } from "./tools/get_channel_stats.js";
+import { register as c_get_admin_log } from "./tools/get_admin_log.js";
 
 export function createTelegramPersonalServer() {
   const server = new McpServer({ name: "telegram-personal-mcp", version: "1.0.0" });
@@ -56,6 +66,16 @@ export function createTelegramPersonalServer() {
   r24(server);
   r25(server);
   r26(server);
+  c_create_channel(server);
+  c_delete_channel(server);
+  c_update_channel(server);
+  c_set_channel_username(server);
+  c_remove_channel_username(server);
+  c_toggle_signatures(server);
+  c_set_protected_content(server);
+  c_set_discussion_group(server);
+  c_get_channel_stats(server);
+  c_get_admin_log(server);
 
   return server;
 }
