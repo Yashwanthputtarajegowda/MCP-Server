@@ -18,7 +18,8 @@ export function register(server) {
       );
       const channel = created.chats[0];
       if (username) {
-        await client.invoke(new Api.channels.UpdateUsername({ channel, username }));
+        const input = await client.getInputEntity(channel);
+        await client.invoke(new Api.channels.UpdateUsername({ channel: input, username }));
       }
       return { ok: true, channel_id: String(channel.id), title, username: username || null };
     })

@@ -9,7 +9,8 @@ export function register(server) {
     { chat: z.string().describe("Username (@name) or invite link") },
     safe(async ({ chat }) => {
       const client = await getClient();
-      const result = await client.invoke(new Api.channels.JoinChannel({ channel: chat }));
+      const channel = await client.getInputEntity(chat);
+      const result = await client.invoke(new Api.channels.JoinChannel({ channel }));
       return { ok: true, joined: chat, updates: result.className };
     })
   );
