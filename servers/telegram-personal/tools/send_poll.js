@@ -25,8 +25,8 @@ export function register(server) {
           text,
           option: Buffer.from([i]),
         })),
-        public_voter: true,
-        multiple_choice,
+        publicVoters: true,
+        multipleChoice: multiple_choice,
         quiz,
       });
       const sent = await client.sendFile(entity, {

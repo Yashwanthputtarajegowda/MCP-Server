@@ -26,8 +26,8 @@ export function register(server) {
       const me = await client.getMe();
       await client.invoke(
         new Api.account.UpdateProfile({
-          firstName: first_name !== undefined ? firstName : me.firstName,
-          lastName: last_name !== undefined ? lastName : me.lastName,
+          firstName: first_name !== undefined ? first_name : me.firstName,
+          lastName: last_name !== undefined ? last_name : me.lastName,
           about: about !== undefined ? about : undefined,
         })
       );

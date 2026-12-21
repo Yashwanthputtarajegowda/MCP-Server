@@ -21,7 +21,8 @@ export function register(server) {
     safe(async ({ chat, user }) => {
       const client = await getClient();
       const channel = await client.getInputEntity(chat);
-      const target = await client.getInputEntity(user);
+      const member = await client.getEntity(user);
+      const target = new Api.InputUser({ userId: member.id, accessHash: member.accessHash });
       await client.invoke(
         new Api.channels.EditAdmin({
           channel,

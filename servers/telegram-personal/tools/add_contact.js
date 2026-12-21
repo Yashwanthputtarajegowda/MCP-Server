@@ -26,7 +26,7 @@ export function register(server) {
       const client = await getClient();
       const id = await client.getInputEntity(user);
       await client.invoke(
-        new Api.contacts.AddContact({ id, first_name, last_name, phone })
+        new Api.contacts.AddContact({ id, firstName: first_name, lastName: last_name, phone })
       );
       return { ok: true, user, added: true };
     })
