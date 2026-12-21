@@ -226,6 +226,28 @@ mountMcpRoute("/mcp/telegram", createTelegramServer);
 mountMcpRoute("/mcp/telegram-personal", createTelegramPersonalServer);
 mountMcpRoute("/mcp/whatsapp", createWhatsappServer);
 mountMcpRoute("/mcp/whatsapp-personal", createWhatsappPersonalServer);
+
+// The WhatsApp session blob is a credential, so chat clients refuse to print it.
+// This lets the owner fetch it in a browser instead, guarded by MCP_API_KEY.
+app.get("/whatsapp/session", async (req, res) => {
+  const apiKey = process.env.MCP_API_KEY;
+  if (apiKey && req.query.key !== apiKey) {
+    return res.status(401).json({ error: "Pass ?key=<MCP_API_KEY>" });
+  }
+  try {
+    const { exportSession, connectionInfo } = await import("./servers/whatsapp-personal/lib.js");
+    const info = connectionInfo();
+    const blob = await exportSession();
+    res.status(200).json({
+      state: info.state,
+      has_session: Boolean(blob),
+      session_blob: blob,
+      note: "Put session_blob into Render as WHATSAPP_SESSION.",
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
 mountMcpRoute("/mcp/github", createGithubServer);
 mountMcpRoute("/mcp/gcp", createGcpServer);
 mountMcpRoute("/mcp/gemini", createGeminiServer);
