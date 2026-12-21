@@ -1,0 +1,184 @@
+import {
+  makeWASocket,
+  useMultiFileAuthState,
+  fetchLatestBaileysVersion,
+  Browsers,
+  DisconnectReason,
+} from "@whiskeysockets/baileys";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+
+// Baileys writes its credentials to disk. On Render /tmp is the only writable
+// place and it is wiped on restart, so the whole folder is exported as one base64
+// blob for WHATSAPP_SESSION and restored on boot.
+const AUTH_DIR = "/tmp/wa-auth";
+
+export const ok = (data) => ({
+  content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+});
+
+// Every tool handler goes through this, so a WhatsApp error comes back as a
+// readable tool result instead of a JSON-RPC failure.
+export function safe(fn) {
+  return async (args) => {
+    try {
+      return ok(await fn(args || {}));
+    } catch (error) {
+      return ok({ ok: false, error: error.message || String(error) });
+    }
+  };
+}
+
+const silentLogger = {
+  level: "silent",
+  child() {
+    return silentLogger;
+  },
+  trace() {},
+  debug() {},
+  info() {},
+  warn() {},
+  error() {},
+  fatal() {},
+};
+
+let socket = null;
+let qrString = null;
+let state = "idle"; // idle | qr | connecting | open | closed
+let lastError = null;
+
+// Recent messages kept in memory so reads work without a full history sync.
+const MAX_PER_CHAT = 200;
+const chats = new Map(); // jid -> { name, messages: [] }
+
+function remember(message) {
+  const jid = message.key?.remoteJid;
+  if (!jid) return;
+  const text =
+    message.message?.conversation ||
+    message.message?.extendedTextMessage?.text ||
+    message.message?.imageMessage?.caption ||
+    message.message?.videoMessage?.caption ||
+    "";
+  const chat = chats.get(jid) || { jid, name: null, messages: [] };
+  chat.messages.unshift({
+    id: message.key.id,
+    from_me: Boolean(message.key.fromMe),
+    timestamp: Number(message.messageTimestamp) || null,
+    type: Object.keys(message.message || {})[0] || null,
+    text,
+  });
+  if (chat.messages.length > MAX_PER_CHAT) chat.messages.length = MAX_PER_CHAT;
+  chats.set(jid, chat);
+}
+
+export async function restoreSession() {
+  const blob = process.env.WHATSAPP_SESSION;
+  if (!blob) return false;
+  try {
+    const files = JSON.parse(Buffer.from(blob, "base64").toString("utf8"));
+    await fs.mkdir(AUTH_DIR, { recursive: true });
+    for (const [name, content] of Object.entries(files)) {
+      await fs.writeFile(path.join(AUTH_DIR, name), content);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function exportSession() {
+  try {
+    const names = await fs.readdir(AUTH_DIR);
+    const files = {};
+    for (const name of names) files[name] = await fs.readFile(path.join(AUTH_DIR, name), "utf8");
+    return Buffer.from(JSON.stringify(files)).toString("base64");
+  } catch {
+    return null;
+  }
+}
+
+export function connectionInfo() {
+  return { state, qr: qrString, error: lastError, chats_tracked: chats.size };
+}
+
+export async function getSocket() {
+  if (socket && (state === "open" || state === "qr" || state === "connecting")) return socket;
+
+  await restoreSession();
+  const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { version } = await fetchLatestBaileysVersion();
+
+  socket = makeWASocket({
+    auth: authState,
+    version,
+    logger: silentLogger,
+    browser: Browsers.ubuntu("Chrome"),
+    syncFullHistory: false,
+    markOnlineOnConnect: false,
+    printQRInTerminal: false,
+  });
+
+  state = "connecting";
+  socket.ev.on("creds.update", saveCreds);
+  socket.ev.on("messages.upsert", ({ messages }) => {
+    for (const message of messages) remember(message);
+  });
+  socket.ev.on("connection.update", (update) => {
+    if (update.qr) {
+      qrString = update.qr;
+      state = "qr";
+    }
+    if (update.connection === "open") {
+      state = "open";
+      qrString = null;
+      lastError = null;
+    }
+    if (update.connection === "close") {
+      const code = update.lastDisconnect?.error?.output?.statusCode;
+      state = code === DisconnectReason.loggedOut ? "logged_out" : "closed";
+      lastError = update.lastDisconnect?.error?.message || null;
+      socket = null;
+    }
+  });
+
+  return socket;
+}
+
+// Accepts a phone number or a full JID and returns a JID Baileys understands.
+export async function resolveJid(input) {
+  const value = String(input).trim();
+  if (value.includes("@")) return value;
+  const digits = value.replace(/[^0-9]/g, "");
+  if (!digits) throw new Error("Give a phone number with country code, or a full JID.");
+  const sock = await getSocket();
+  const [result] = (await sock.onWhatsApp(digits)) || [];
+  if (!result?.exists) throw new Error(`${digits} is not on WhatsApp.`);
+  return result.jid;
+}
+
+export function chatList() {
+  return [...chats.values()].map((chat) => ({
+    jid: chat.jid,
+    last: chat.messages[0] || null,
+    count: chat.messages.length,
+  }));
+}
+
+export function messagesFor(jid, limit) {
+  const chat = chats.get(jid);
+  if (!chat) return [];
+  return chat.messages.slice(0, limit);
+}
+
+export function rememberOutgoing(jid, id, text, type = "conversation") {
+  const chat = chats.get(jid) || { jid, name: null, messages: [] };
+  chat.messages.unshift({
+    id,
+    from_me: true,
+    timestamp: Math.floor(Date.now() / 1000),
+    type,
+    text,
+  });
+  chats.set(jid, chat);
+}
