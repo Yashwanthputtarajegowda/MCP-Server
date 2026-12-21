@@ -44,6 +44,15 @@ import { register as g_toggle_join_requests } from "./tools/toggle_join_requests
 import { register as g_approve_join_request } from "./tools/approve_join_request.js";
 import { register as g_decline_join_request } from "./tools/decline_join_request.js";
 import { register as g_join_chat } from "./tools/join_chat.js";
+import { register as m_list_members } from "./tools/list_members.js";
+import { register as m_remove_member } from "./tools/remove_member.js";
+import { register as m_ban_member } from "./tools/ban_member.js";
+import { register as m_unban_member } from "./tools/unban_member.js";
+import { register as m_list_banned } from "./tools/list_banned.js";
+import { register as m_promote_admin } from "./tools/promote_admin.js";
+import { register as m_demote_admin } from "./tools/demote_admin.js";
+import { register as m_list_admins } from "./tools/list_admins.js";
+import { register as m_restrict_member } from "./tools/restrict_member.js";
 
 export function createTelegramPersonalServer() {
   const server = new McpServer({ name: "telegram-personal-mcp", version: "1.0.0" });
@@ -92,6 +101,15 @@ export function createTelegramPersonalServer() {
   g_approve_join_request(server);
   g_decline_join_request(server);
   g_join_chat(server);
+  m_list_members(server);
+  m_remove_member(server);
+  m_ban_member(server);
+  m_unban_member(server);
+  m_list_banned(server);
+  m_promote_admin(server);
+  m_demote_admin(server);
+  m_list_admins(server);
+  m_restrict_member(server);
 
   return server;
 }
