@@ -61,6 +61,13 @@ import { register as p_update_my_profile } from "./tools/update_my_profile.js";
 import { register as p_get_user_info } from "./tools/get_user_info.js";
 import { register as p_add_contact } from "./tools/add_contact.js";
 import { register as p_delete_contact } from "./tools/delete_contact.js";
+import { register as x_send_poll } from "./tools/send_poll.js";
+import { register as x_send_sticker } from "./tools/send_sticker.js";
+import { register as x_send_location } from "./tools/send_location.js";
+import { register as x_send_contact } from "./tools/send_contact.js";
+import { register as x_send_album } from "./tools/send_album.js";
+import { register as x_send_voice } from "./tools/send_voice.js";
+import { register as x_get_message_link } from "./tools/get_message_link.js";
 
 export function createTelegramPersonalServer() {
   const server = new McpServer({ name: "telegram-personal-mcp", version: "1.0.0" });
@@ -126,6 +133,13 @@ export function createTelegramPersonalServer() {
   p_get_user_info(server);
   p_add_contact(server);
   p_delete_contact(server);
+  x_send_poll(server);
+  x_send_sticker(server);
+  x_send_location(server);
+  x_send_contact(server);
+  x_send_album(server);
+  x_send_voice(server);
+  x_get_message_link(server);
 
   return server;
 }
