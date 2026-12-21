@@ -98,6 +98,42 @@ export async function exportSession() {
   }
 }
 
+export async function diagnostics() {
+  let baileys = "unknown";
+  try {
+    baileys = (await import("@whiskeysockets/baileys/package.json", { with: { type: "json" } })).default.version;
+  } catch {
+    try {
+      const pkg = await fs.readFile(new URL("../node_modules/@whiskeysockets/baileys/package.json", import.meta.url), "utf8");
+      baileys = JSON.parse(pkg).version;
+    } catch {
+      baileys = "unknown";
+    }
+  }
+  return {
+    node: process.version,
+    baileys,
+    has_session_env: Boolean(process.env.WHATSAPP_SESSION),
+    auth_files: await fs.readdir(AUTH_DIR).catch(() => []),
+    state,
+    last_error: lastError,
+    qr_available: Boolean(qrString),
+    socket_present: Boolean(socket),
+  };
+}
+
+// Waits until the socket is far enough along to ask for a pairing code.
+export async function waitForSocket(timeoutMs = 15000) {
+  await getSocket();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (state === "open" || state === "qr") return connectionInfo();
+    if (state === "closed" || state === "logged_out") break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return connectionInfo();
+}
+
 export function connectionInfo() {
   return { state, qr: qrString, error: lastError, chats_tracked: chats.size };
 }
@@ -137,7 +173,11 @@ export async function getSocket() {
     if (update.connection === "close") {
       const code = update.lastDisconnect?.error?.output?.statusCode;
       state = code === DisconnectReason.loggedOut ? "logged_out" : "closed";
-      lastError = update.lastDisconnect?.error?.message || null;
+      lastError = {
+        message: update.lastDisconnect?.error?.message || "connection closed",
+        statusCode: code ?? null,
+        at: new Date().toISOString(),
+      };
       socket = null;
     }
   });
