@@ -43,6 +43,7 @@ const silentLogger = {
 };
 
 let ignoreEnvSession = false;
+let reconnectAttempts = 0;
 let socket = null;
 let qrString = null;
 let state = "idle"; // idle | qr | connecting | open | closed
@@ -187,18 +188,44 @@ export async function getSocket() {
     }
     if (update.connection === "open") {
       state = "open";
+      reconnectAttempts = 0;
       qrString = null;
       lastError = null;
     }
     if (update.connection === "close") {
       const code = update.lastDisconnect?.error?.output?.statusCode;
-      state = code === DisconnectReason.loggedOut ? "logged_out" : "closed";
       lastError = {
         message: update.lastDisconnect?.error?.message || "connection closed",
         statusCode: code ?? null,
         at: new Date().toISOString(),
       };
       socket = null;
+
+      if (code === DisconnectReason.loggedOut) {
+        state = "logged_out";
+        return;
+      }
+
+      // 515 means "restart required": WhatsApp closes the stream right after the
+      // handshake and expects a fresh connection. Not reconnecting here is why the
+      // pairing never completed.
+      if (code === DisconnectReason.restartRequired || code === 515) {
+        state = "connecting";
+        setTimeout(() => {
+          getSocket().catch((error) => {
+            lastError = { message: error.message, statusCode: null, at: new Date().toISOString() };
+          });
+        }, 200);
+        return;
+      }
+
+      state = "closed";
+      if (reconnectAttempts < 5) {
+        reconnectAttempts += 1;
+        setTimeout(() => {
+          getSocket().catch(() => {});
+        }, 2000 * reconnectAttempts);
+      }
     }
   });
 
