@@ -41,6 +41,7 @@ export function register(server) {
             changeInfo: args.can_change_info,
             manageCall: args.can_manage_call,
           }),
+          rank: "",
         })
       );
       return { ok: true, chat: args.chat, user: args.user, admin: true };
