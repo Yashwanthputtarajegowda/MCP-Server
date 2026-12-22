@@ -8,14 +8,15 @@ export function register(server) {
     {
       chat: z.string().describe("Username (@name), phone, or numeric id of the bot or chat"),
       message_id: z.number().int().describe("The message id that holds the buttons"),
-      data: z.string().describe("The callback data of the button, as bytes or text"),
+      data: z.string().describe("The callback data of the button, exactly as get_message returns it in buttons[].data"),
+      data_base64: z.string().optional().describe("Use this instead if the data is not plain text; take it from buttons[].data_base64"),
       wait_seconds: z.number().int().min(1).max(15).default(5).describe("How long to wait for the bot's answer"),
     },
-    safe(async ({ chat, message_id, data, wait_seconds }) => {
+    safe(async ({ chat, message_id, data, data_base64, wait_seconds }) => {
       const client = await getClient();
       const entity = await client.getEntity(chat);
 
-      const bytes = Buffer.from(data, "utf8");
+      const bytes = data_base64 ? Buffer.from(data_base64, "base64") : Buffer.from(data, "utf8");
       const answer = await client.invoke(
         new Api.messages.GetBotCallbackAnswer({
           peer: entity,
