@@ -96,6 +96,29 @@ export function toPlain(value) {
   );
 }
 
+export function buttonList(m) {
+  const markup = m?.replyMarkup;
+  if (!markup) return null;
+
+  const rows = [];
+  const pushRow = (buttons) => {
+    if (!Array.isArray(buttons)) return;
+    rows.push(
+      buttons.map((b) => ({
+        text: b.text || null,
+        type: b.className || "button",
+        data: b.data ? Buffer.from(b.data).toString("utf8") : null,
+        data_base64: b.data ? Buffer.from(b.data).toString("base64") : null,
+        url: b.url || null,
+      }))
+    );
+  };
+
+  if (markup.rows) markup.rows.forEach((r) => pushRow(r.buttons));
+  else if (markup.className) pushRow([markup]);
+  return rows.length ? rows : null;
+}
+
 export function messageSummary(m) {
   return {
     id: m.id,
@@ -105,6 +128,7 @@ export function messageSummary(m) {
     sender_id: m.senderId ? String(m.senderId) : null,
     pinned: Boolean(m.pinned),
     media: m.media ? m.media.className || "media" : null,
+    buttons: buttonList(m),
   };
 }
 
