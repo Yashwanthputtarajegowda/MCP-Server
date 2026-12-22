@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { register as pressButton } from "./tools/press_button.js";
 import { register as r0 } from "./tools/list_dialogs.js";
 import { register as r1 } from "./tools/get_dialog_info.js";
 import { register as r2 } from "./tools/get_dm_history.js";
@@ -140,6 +141,7 @@ export function createTelegramPersonalServer() {
   x_send_album(server);
   x_send_voice(server);
   x_get_message_link(server);
+  pressButton(server);
 
   return server;
 }
