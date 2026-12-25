@@ -1,4 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { register as searchGlobal } from "./tools/search_global.js";
+import { register as getPublicPosts } from "./tools/get_public_posts.js";
+import { register as leaveChat } from "./tools/leave_chat.js";
 import { register as pressButton } from "./tools/press_button.js";
 import { register as r0 } from "./tools/list_dialogs.js";
 import { register as r1 } from "./tools/get_dialog_info.js";
@@ -142,6 +145,9 @@ export function createTelegramPersonalServer() {
   x_send_voice(server);
   x_get_message_link(server);
   pressButton(server);
+  searchGlobal(server);
+  getPublicPosts(server);
+  leaveChat(server);
 
   return server;
 }
