@@ -1,4 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { register as searchPosts } from "./tools/search_posts.js";
+import { register as setChannelPhoto } from "./tools/set_channel_photo.js";
+import { register as replacePost } from "./tools/replace_post.js";
 import { register as searchGlobal } from "./tools/search_global.js";
 import { register as getPublicPosts } from "./tools/get_public_posts.js";
 import { register as leaveChat } from "./tools/leave_chat.js";
@@ -148,6 +151,9 @@ export function createTelegramPersonalServer() {
   searchGlobal(server);
   getPublicPosts(server);
   leaveChat(server);
+  searchPosts(server);
+  setChannelPhoto(server);
+  replacePost(server);
 
   return server;
 }
