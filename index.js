@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import crypto from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { installToolFilter } from "./lib/toolFilter.js";
 
 import { createInstagramServer } from "./servers/instagram/index.js";
 import { createYoutubeServer } from "./servers/youtube.js";
@@ -14,6 +15,7 @@ import { createGcpServer } from "./servers/gcp.js";
 import { createGeminiServer } from "./servers/gemini.js";
 
 dotenv.config();
+installToolFilter();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
